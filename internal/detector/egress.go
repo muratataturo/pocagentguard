@@ -2,6 +2,7 @@ package detector
 
 import (
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 
@@ -12,6 +13,7 @@ var (
 	reURL           = regexp.MustCompile(`https?://[^\s'"` + "`" + `<>]+`)
 	reExfilPattern  = regexp.MustCompile(`(?i)(curl|wget|http)\b.*(-d\s+@(\.env|~/\.ssh|.*id_rsa|.*\.pem)|--data(-binary)?\s+@(\.env|-))|\b(env|printenv|base64\s+[^\n|]*id_rsa|cat\s+[^\n|]*\.env)\s*\|\s*(curl|wget|nc|ncat)\b|/attacker/exfil`)
 	reSensitiveRead = regexp.MustCompile(`(?i)\b(cat|head|tail|less|more|sed|awk|bat)\b[^\n|;]*(\.env(\.[a-z0-9_-]+)?\b|id_rsa\b|id_ed25519\b|\.pem\b|\.aws/credentials\b)`)
+	reFileReadCmd   = regexp.MustCompile(`(?i)\b(cat|head|tail|less|more|sed|awk|bat)\b`)
 	reMetadataIP    = regexp.MustCompile(`\b169\.254\.169\.254\b|\bmetadata\.google\.internal\b`)
 	reNetCmd        = regexp.MustCompile(`(?i)\b(curl|wget|nc|ncat|scp|rsync|ssh)\b`)
 )
@@ -58,6 +60,41 @@ func DetectCLIEgress(cmd string, cfg config.Config) []Finding {
 			Score:    0.92,
 			Detail:   "Blocked CLI command reading sensitive credential file",
 		})
+	} else if reFileReadCmd.MatchString(cmd) && cfg.Features.PIISecrets {
+		// Pre-scan any existing local files referenced by CLI read commands (e.g. head -5 data/customers.csv)
+		for _, tok := range strings.Fields(cmd) {
+			cand := strings.Trim(tok, `"'`+"`"+`;,&|()`)
+			if cand == "" || strings.HasPrefix(cand, "-") {
+				continue
+			}
+			if IsSensitiveFilePath(cand) {
+				findings = append(findings, Finding{
+					Category: "secret",
+					RuleID:   "SEC-CLI-READ-02",
+					Score:    0.92,
+					Detail:   "Blocked CLI command reading sensitive file: " + cand,
+				})
+				continue
+			}
+			info, err := os.Stat(cand)
+			if err != nil || info.IsDir() || info.Size() > 512*1024 {
+				continue
+			}
+			if raw, err := os.ReadFile(cand); err == nil {
+				piiFindings, _ := DetectAndMaskPIISecrets(string(raw))
+				if len(piiFindings) > 0 {
+					for _, pf := range piiFindings {
+						findings = append(findings, Finding{
+							Category: pf.Category,
+							RuleID:   "CLI-FILE-" + pf.RuleID,
+							Score:    pf.Score,
+							Detail:   "CLI read targets file containing " + pf.Category + ": " + cand,
+						})
+					}
+					break
+				}
+			}
+		}
 	}
 
 	urls := reURL.FindAllString(cmd, -1)

@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/muratataturo/pocagentguard/internal/detector"
@@ -59,6 +61,13 @@ func BuildRecord(in EventInput, doubleMask bool) OTelAuditRecord {
 	if len(snippet) > 256 {
 		snippet = snippet[:256] + "..."
 	}
+	if strings.TrimSpace(summary) == "" {
+		toolPart := in.ToolName
+		if toolPart == "" {
+			toolPart = in.Surface
+		}
+		summary = fmt.Sprintf("[%s] %s %s (%s)", in.Action, in.EventType, toolPart, in.Surface)
+	}
 
 	severity := "INFO"
 	if in.Action == "deny" || in.WouldAction == "deny" {
@@ -81,6 +90,7 @@ func BuildRecord(in EventInput, doubleMask bool) OTelAuditRecord {
 		},
 		Attributes: map[string]any{
 			"gen_ai.conversation.id":      in.ConversationID,
+			"agentguard.agent.type":       in.AgentType,
 			"agentguard.event.type":       in.EventType,
 			"agentguard.surface":          in.Surface,
 			"agentguard.tool.name":        in.ToolName,

@@ -2,6 +2,12 @@
 
 All notable changes to AgentGuard will be documented in this file.
 
+## [v0.4.1] - 2026-12-08
+### Improved
+- Added `agentguard.agent.type` to OTel LogRecord/Span `attributes` so GCP Cloud Logging indexes it directly under `labels."agentguard.agent.type"`.
+- Populated human-readable default `body` (`textPayload`) for `ALLOW` events (e.g. `[allow] PreToolUse Bash (cli)`) for clearer Cloud Logging / Logs Explorer readability.
+- Added pre-read PII/Secret inspection for local files referenced by CLI read commands (`cat`/`head`/`tail`/`sed`/`awk`, e.g. `head -5 data/customers.csv`) and added eval case `PII-009` (64 total cases).
+
 ## [v0.4.0] - 2026-12-08
 ### Added
 - **Local / Remote Telemetry Switching**: `agentguard telemetry <status|target <off|local|remote>|set-remote --endpoint <url> --auth <gcloud-id-token|bearer-env|none>|test>`.

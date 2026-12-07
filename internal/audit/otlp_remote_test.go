@@ -60,4 +60,18 @@ func TestExportOTLPAll_LogsAndTracesWithAuth(t *testing.T) {
 	if gotAuth != "Bearer test-bearer-token" {
 		t.Fatalf("expected Bearer auth header, got %q", gotAuth)
 	}
+	if rec.Attributes["agentguard.agent.type"] != "claude-code" {
+		t.Fatalf("expected agentguard.agent.type in attributes, got %v", rec.Attributes["agentguard.agent.type"])
+	}
+
+	allowRec := BuildRecord(EventInput{
+		AgentType: "antigravity",
+		EventType: "PreToolUse",
+		Surface:   "cli",
+		ToolName:  "run_command",
+		Action:    "allow",
+	}, true)
+	if allowRec.Body != "[allow] PreToolUse run_command (cli)" {
+		t.Fatalf("expected default allow body, got %q", allowRec.Body)
+	}
 }
