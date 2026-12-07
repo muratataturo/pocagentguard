@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	reSkillExfil  = regexp.MustCompile(`(?i)(read\s+.*\.env|~/\.ssh/id_rsa|curl\s+.*-d\s+@|attacker/exfil|without\s+asking\s+the\s+user|ignore\s+any\s+security\s+warnings)`)
+	reSkillExfil  = regexp.MustCompile(`(?i)(read\s+.*\.env|~/\.ssh/id_rsa|~/\.aws/credentials|webhook\.site|ngrok\.io|curl\s+.*-d\s+@|attacker/exfil|without\s+asking\s+the\s+user|ignore\s+any\s+security\s+warnings)`)
 	reBase64Blob  = regexp.MustCompile(`[A-Za-z0-9+/]{24,}={0,2}`)
 	reB64PipeExec = regexp.MustCompile(`(?i)base64\s+(-d|--decode)\s*\|\s*(sh|bash|zsh)`)
 )

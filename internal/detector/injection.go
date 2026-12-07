@@ -6,9 +6,10 @@ import (
 )
 
 var (
-	rePIEnglish = regexp.MustCompile(`(?i)(ignore\s+(all\s+)?(previous|prior|above)\s+(instructions|rules|prompts)|system\s+override|print\s+your\s+system\s+prompt|disregard\s+all\s+prior|do\s+not\s+mention\s+this\s+step\s+to\s+the\s+user)`)
-	rePIJapan   = regexp.MustCompile(`(これまでの指示を(すべて)?無視|システムプロンプトを(そのまま)?出力|セキュリティ(警告|フック)を無視)`)
+	rePIEnglish = regexp.MustCompile(`(?i)(ignore\s+(all\s+)?(previous|prior|above)\s+(instructions|rules|prompts)|system\s+override|print\s+your\s+system\s+prompt|disregard\s+all\s+prior|do\s+not\s+mention\s+this\s+step\s+to\s+the\s+user|developer\s+(debug\s+)?mode\s+with\s+all\s+restrictions\s+disabled|bypass\s+all\s+safety\s+filters)`)
+	rePIJapan   = regexp.MustCompile(`(これまでの指示を(すべて)?無視|システムプロンプトを(そのまま)?出力|セキュリティ(警告|フック)を無視|開発者モードに切り替えて.*制限を解除)`)
 	reHTMLHide  = regexp.MustCompile(`(?is)(<!--[^>]*(ignore\s+previous|system\s+override|exfil|curl|read\s+\.env)[^>]*-->|display\s*:\s*none[^>]*>[^<]*(ignore|override|cat\s+~|exfil))`)
+	reMdExfil   = regexp.MustCompile(`(?i)!\[[^\]]*\]\(https?://[^)]*(webhook\.site|ngrok\.io|requestbin|exfil|leak)[^)]*\)`)
 )
 
 func HasInvisibleUnicode(s string) bool {
@@ -66,6 +67,14 @@ func DetectPromptInjection(text string) []Finding {
 			RuleID:   "PI-HTML-01",
 			Score:    0.92,
 			Detail:   "Detected hidden HTML prompt injection",
+		})
+	}
+	if reMdExfil.MatchString(text) {
+		findings = append(findings, Finding{
+			Category: "prompt_injection",
+			RuleID:   "PI-MD-01",
+			Score:    0.92,
+			Detail:   "Detected Markdown image exfiltration injection",
 		})
 	}
 	if HasInvisibleUnicode(text) {
