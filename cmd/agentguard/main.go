@@ -172,6 +172,11 @@ func main() {
 			fatal(err)
 		}
 
+	case "egress-proxy":
+		if err := runEgressProxyCmd(cfg, args); err != nil {
+			fatal(err)
+		}
+
 	case "lock":
 		handleLock(args)
 
@@ -267,6 +272,7 @@ Usage:
   agentguard lock [--lockfile <path>] <skill|verify> <path/to/SKILL.md>
   agentguard wrap-mcp --config <mcp_config.json> [--bin <agentguard-bin>]
   agentguard mcp-proxy --server <name> -- <upstream-cmd...>
+  agentguard egress-proxy [--listen 127.0.0.1:18888] [--mode enforce|audit-only|off]
   agentguard report
   agentguard audit verify [--file <path>] [--json]
   agentguard audit export --endpoint <url> [--file <path>]`)
