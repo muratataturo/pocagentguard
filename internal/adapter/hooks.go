@@ -11,6 +11,7 @@ import (
 )
 
 type HookPayload struct {
+	// Antigravity camelCase fields
 	ConversationID string `json:"conversationId"`
 	LastUserInput  string `json:"lastUserInput"`
 	HookEventName  string `json:"hookEventName"`
@@ -19,7 +20,8 @@ type HookPayload struct {
 		Name string         `json:"name"`
 		Args map[string]any `json:"args"`
 	} `json:"toolCall"`
-	// Claude Code snake_case fallback fields
+
+	// Claude Code & Codex snake_case fields
 	SessionID  string         `json:"session_id"`
 	ToolName   string         `json:"tool_name"`
 	ToolInput  map[string]any `json:"tool_input"`
@@ -56,7 +58,7 @@ func HandleHook(cfg config.Config, agent, event string, r io.Reader, w io.Writer
 			req.Text = payload.UserPrompt
 		}
 		dec := engine.Evaluate(cfg, req)
-		return writePreInvocationOutput(w, dec)
+		return writePromptHookOutput(agent, w, dec)
 
 	case "PreToolUse":
 		toolName := payload.ToolName
@@ -68,10 +70,9 @@ func HandleHook(cfg config.Config, agent, event string, r io.Reader, w io.Writer
 		req.ToolName = toolName
 		populateToolRequest(&req, toolName, args)
 		dec := engine.Evaluate(cfg, req)
-		return writePreToolOutput(w, dec)
+		return writePreToolOutput(agent, w, dec)
 
 	case "PostToolUse":
-		// Emit empty allow object unless a policy rewrite is needed
 		_, err := w.Write([]byte("{}\n"))
 		return err
 
@@ -95,53 +96,98 @@ func populateToolRequest(req *engine.Request, toolName string, args map[string]a
 	}
 
 	switch {
-	case strings.Contains(low, "command") || low == "bash":
+	case strings.Contains(low, "command") || low == "bash" || low == "shell" || low == "exec":
 		req.Surface = "cli"
 		req.CommandLine = strArg("CommandLine", "command", "cmd")
-	case strings.Contains(low, "read") || strings.Contains(low, "view"):
+	case low == "read" || strings.Contains(low, "read_file") || strings.Contains(low, "view_file"):
 		req.Surface = "tool"
 		req.FilePath = strArg("Path", "path", "file_path", "AbsolutePath")
+	case low == "webfetch" || strings.Contains(low, "web_fetch") || strings.Contains(low, "fetch"):
+		req.Surface = "cli"
+		if u := strArg("url", "Url", "URL"); u != "" {
+			req.CommandLine = "curl " + u
+		}
 	case strings.Contains(low, "sql") || strings.Contains(low, "db") || strings.Contains(low, "query"):
 		req.Surface = "tool"
 		req.SQL = strArg("sql", "query", "statement")
 	default:
 		req.Surface = "tool"
-		b, _ := json.Marshal(args)
-		req.Text = string(b)
+		if p := strArg("file_path", "Path", "path"); p != "" {
+			req.FilePath = p
+		} else {
+			b, _ := json.Marshal(args)
+			req.Text = string(b)
+		}
 	}
 }
 
-func writePreInvocationOutput(w io.Writer, dec engine.Decision) error {
-	if dec.Action == "deny" {
+func writePromptHookOutput(agent string, w io.Writer, dec engine.Decision) error {
+	if dec.Action != "deny" {
+		return json.NewEncoder(w).Encode(map[string]any{})
+	}
+	msg := fmt.Sprintf("[AgentGuard Blocked] %s", dec.Reason)
+
+	switch agent {
+	case "claude-code", "codex":
+		out := map[string]any{
+			"decision": "block",
+			"reason":   msg,
+		}
+		return json.NewEncoder(w).Encode(out)
+	default:
+		// Antigravity PreInvocation contract
 		out := map[string]any{
 			"terminationBehavior": "terminate",
 			"injectSteps": []map[string]any{
-				{"errorMessage": map[string]string{"userMessage": fmt.Sprintf("[AgentGuard Blocked] %s", dec.Reason)}},
+				{"errorMessage": map[string]string{"userMessage": msg}},
 			},
 		}
 		return json.NewEncoder(w).Encode(out)
 	}
-	return json.NewEncoder(w).Encode(map[string]any{})
 }
 
-func writePreToolOutput(w io.Writer, dec engine.Decision) error {
-	decision := "allow"
-	switch dec.Action {
-	case "deny":
-		decision = "deny"
-	case "skip":
-		decision = "deny"
-		if dec.Reason == "" {
-			dec.Reason = "Context read skipped by AgentGuard security policy"
+func writePreToolOutput(agent string, w io.Writer, dec engine.Decision) error {
+	reason := dec.Reason
+	if dec.Action == "skip" && reason == "" {
+		reason = "Context read skipped by AgentGuard security policy"
+	}
+
+	switch agent {
+	case "claude-code", "codex":
+		perm := "allow"
+		switch dec.Action {
+		case "deny", "skip":
+			perm = "deny"
+		case "ask":
+			perm = "ask"
 		}
-	case "ask":
-		decision = "force_ask"
+		if perm == "allow" {
+			return json.NewEncoder(w).Encode(map[string]any{})
+		}
+		out := map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":            "PreToolUse",
+				"permissionDecision":       perm,
+				"permissionDecisionReason": "[AgentGuard] " + reason,
+			},
+		}
+		return json.NewEncoder(w).Encode(out)
+
+	default:
+		// Antigravity PreToolUse contract
+		decision := "allow"
+		switch dec.Action {
+		case "deny", "skip":
+			decision = "deny"
+		case "ask":
+			decision = "force_ask"
+		}
+		out := map[string]any{
+			"decision": decision,
+		}
+		if reason != "" && decision != "allow" {
+			out["reason"] = "[AgentGuard] " + reason
+		}
+		return json.NewEncoder(w).Encode(out)
 	}
-	out := map[string]any{
-		"decision": decision,
-	}
-	if dec.Reason != "" && decision != "allow" {
-		out["reason"] = "[AgentGuard] " + dec.Reason
-	}
-	return json.NewEncoder(w).Encode(out)
 }
