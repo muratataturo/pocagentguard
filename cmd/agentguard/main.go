@@ -191,6 +191,11 @@ func main() {
 			fatal(err)
 		}
 
+	case "telemetry":
+		if err := runTelemetryCmd(cfg, args); err != nil {
+			fatal(err)
+		}
+
 	case "version", "--version", "-v":
 		fmt.Println("agentguard", version)
 
@@ -275,5 +280,6 @@ Usage:
   agentguard egress-proxy [--listen 127.0.0.1:18888] [--mode enforce|audit-only|off]
   agentguard report
   agentguard audit verify [--file <path>] [--json]
-  agentguard audit export --endpoint <url> [--file <path>]`)
+  agentguard audit export --endpoint <url> [--file <path>]
+  agentguard telemetry <status|target <off|local|remote>|set-remote --endpoint <url>|test>`)
 }

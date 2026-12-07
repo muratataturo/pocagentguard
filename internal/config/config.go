@@ -30,6 +30,13 @@ type FeatureFlags struct {
 	CLIEgress       bool `json:"cli_egress"`
 }
 
+type TelemetryConfig struct {
+	Target         string `json:"target"`          // off | local | remote
+	LocalEndpoint  string `json:"local_endpoint"`  // e.g. http://localhost:4318
+	RemoteEndpoint string `json:"remote_endpoint"` // e.g. https://agentguard-otel-xxxx.a.run.app
+	RemoteAuth     string `json:"remote_auth"`     // none | gcloud-id-token | bearer-env
+}
+
 type Config struct {
 	Version             int             `json:"version"`
 	Mode                string          `json:"mode"` // enforce | audit-only | off
@@ -41,6 +48,7 @@ type Config struct {
 	DenyDomains         []string        `json:"deny_domains"`
 	AuditLogPath        string          `json:"audit_log_path"`
 	DoubleMaskLogs      bool            `json:"double_mask_logs"`
+	Telemetry           TelemetryConfig `json:"telemetry"`
 	Bypass              BypassState     `json:"bypass"`
 }
 
@@ -85,6 +93,11 @@ func Default() Config {
 		},
 		AuditLogPath:   DefaultAuditLogPath(),
 		DoubleMaskLogs: true,
+		Telemetry: TelemetryConfig{
+			Target:        "off",
+			LocalEndpoint: "http://localhost:4318",
+			RemoteAuth:    "gcloud-id-token",
+		},
 	}
 }
 
@@ -120,6 +133,40 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if p := strings.TrimSpace(os.Getenv("AGENTGUARD_AUDIT_LOG")); p != "" {
 		cfg.AuditLogPath = p
+	}
+	if t := strings.TrimSpace(os.Getenv("AGENTGUARD_TELEMETRY_TARGET")); t != "" {
+		if t == "off" || t == "local" || t == "remote" {
+			cfg.Telemetry.Target = t
+		}
+	}
+	if ep := strings.TrimSpace(os.Getenv("AGENTGUARD_OTLP_ENDPOINT")); ep != "" {
+		if cfg.Telemetry.Target == "remote" {
+			cfg.Telemetry.RemoteEndpoint = ep
+		} else {
+			cfg.Telemetry.LocalEndpoint = ep
+		}
+	}
+}
+
+func (c Config) ActiveOTLP() (endpoint string, authMode string, enabled bool) {
+	switch c.Telemetry.Target {
+	case "local":
+		ep := c.Telemetry.LocalEndpoint
+		if ep == "" {
+			ep = "http://localhost:4318"
+		}
+		return ep, "none", true
+	case "remote":
+		if strings.TrimSpace(c.Telemetry.RemoteEndpoint) == "" {
+			return "", "none", false
+		}
+		auth := c.Telemetry.RemoteAuth
+		if auth == "" {
+			auth = "gcloud-id-token"
+		}
+		return c.Telemetry.RemoteEndpoint, auth, true
+	default:
+		return "", "none", false
 	}
 }
 
