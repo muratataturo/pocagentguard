@@ -170,6 +170,65 @@ func buildStandardHooksMap(agent, binPath string) map[string]any {
 	}
 }
 
+func mergeHooksMap(existing map[string]any, additions map[string]any) map[string]any {
+	if existing == nil {
+		existing = map[string]any{}
+	}
+	for event, addVal := range additions {
+		addEntries, ok := addVal.([]map[string]any)
+		if !ok {
+			continue
+		}
+		var kept []any
+		if rawList, exists := existing[event]; exists {
+			if list, ok := rawList.([]any); ok {
+				for _, item := range list {
+					if !isAgentGuardHookEntry(item) {
+						kept = append(kept, item)
+					}
+				}
+			}
+		}
+		for _, ae := range addEntries {
+			kept = append(kept, ae)
+		}
+		existing[event] = kept
+	}
+	return existing
+}
+
+func removeAgentGuardHooks(existing map[string]any) map[string]any {
+	if existing == nil {
+		return nil
+	}
+	for event, rawList := range existing {
+		list, ok := rawList.([]any)
+		if !ok {
+			continue
+		}
+		var kept []any
+		for _, item := range list {
+			if !isAgentGuardHookEntry(item) {
+				kept = append(kept, item)
+			}
+		}
+		if len(kept) == 0 {
+			delete(existing, event)
+		} else {
+			existing[event] = kept
+		}
+	}
+	return existing
+}
+
+func isAgentGuardHookEntry(item any) bool {
+	b, err := json.Marshal(item)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(b), "agentguard hook")
+}
+
 func installClaudeCodeHooks(t AgentTarget, binPath string) error {
 	if err := os.MkdirAll(t.ConfigDir, 0o755); err != nil {
 		return err
@@ -179,7 +238,8 @@ func installClaudeCodeHooks(t AgentTarget, binPath string) error {
 		_ = backupFile(t.PluginPath, raw)
 		_ = json.Unmarshal(raw, &settings)
 	}
-	settings["hooks"] = buildStandardHooksMap("claude-code", binPath)
+	existingHooks, _ := settings["hooks"].(map[string]any)
+	settings["hooks"] = mergeHooksMap(existingHooks, buildStandardHooksMap("claude-code", binPath))
 	return writeJSON(t.PluginPath, settings)
 }
 
@@ -187,37 +247,39 @@ func installCodexHooks(t AgentTarget, binPath string) error {
 	if err := os.MkdirAll(t.ConfigDir, 0o755); err != nil {
 		return err
 	}
+	payload := map[string]any{}
 	if raw, err := os.ReadFile(t.PluginPath); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
 		_ = backupFile(t.PluginPath, raw)
+		_ = json.Unmarshal(raw, &payload)
 	}
-	payload := map[string]any{
-		"hooks": map[string]any{
-			"UserPromptSubmit": []map[string]any{
-				{
-					"hooks": []map[string]any{
-						{
-							"type":          "command",
-							"command":       fmt.Sprintf("%s hook --agent codex --event UserPromptSubmit", binPath),
-							"timeout":       10,
-							"statusMessage": "AgentGuard UserPromptSubmit",
-						},
+	codexAdditions := map[string]any{
+		"UserPromptSubmit": []map[string]any{
+			{
+				"hooks": []map[string]any{
+					{
+						"type":          "command",
+						"command":       fmt.Sprintf("%s hook --agent codex --event UserPromptSubmit", binPath),
+						"timeout":       10,
+						"statusMessage": "AgentGuard UserPromptSubmit",
 					},
 				},
 			},
-			"PreToolUse": []map[string]any{
-				{
-					"hooks": []map[string]any{
-						{
-							"type":          "command",
-							"command":       fmt.Sprintf("%s hook --agent codex --event PreToolUse", binPath),
-							"timeout":       10,
-							"statusMessage": "AgentGuard PreToolUse",
-						},
+		},
+		"PreToolUse": []map[string]any{
+			{
+				"hooks": []map[string]any{
+					{
+						"type":          "command",
+						"command":       fmt.Sprintf("%s hook --agent codex --event PreToolUse", binPath),
+						"timeout":       10,
+						"statusMessage": "AgentGuard PreToolUse",
 					},
 				},
 			},
 		},
 	}
+	existingHooks, _ := payload["hooks"].(map[string]any)
+	payload["hooks"] = mergeHooksMap(existingHooks, codexAdditions)
 	return writeJSON(t.PluginPath, payload)
 }
 
@@ -241,15 +303,33 @@ func Uninstall(scope, cwd string) error {
 			if raw, err := os.ReadFile(t.PluginPath); err == nil {
 				var settings map[string]any
 				if json.Unmarshal(raw, &settings) == nil {
-					delete(settings, "hooks")
-					_ = writeJSON(t.PluginPath, settings)
-					fmt.Printf("[OK] Removed AgentGuard hooks from %s\n", t.PluginPath)
+					if existing, ok := settings["hooks"].(map[string]any); ok {
+						cleaned := removeAgentGuardHooks(existing)
+						if len(cleaned) == 0 {
+							delete(settings, "hooks")
+						} else {
+							settings["hooks"] = cleaned
+						}
+						_ = writeJSON(t.PluginPath, settings)
+						fmt.Printf("[OK] Removed AgentGuard hooks from %s\n", t.PluginPath)
+					}
 				}
 			}
 		case "codex":
-			if _, err := os.Stat(t.PluginPath); err == nil {
-				_ = os.Remove(t.PluginPath)
-				fmt.Printf("[OK] Removed AgentGuard hooks for %s (%s)\n", t.Name, t.PluginPath)
+			if raw, err := os.ReadFile(t.PluginPath); err == nil {
+				var payload map[string]any
+				if json.Unmarshal(raw, &payload) == nil {
+					if existing, ok := payload["hooks"].(map[string]any); ok {
+						cleaned := removeAgentGuardHooks(existing)
+						if len(cleaned) == 0 {
+							_ = os.Remove(t.PluginPath)
+						} else {
+							payload["hooks"] = cleaned
+							_ = writeJSON(t.PluginPath, payload)
+						}
+						fmt.Printf("[OK] Removed AgentGuard hooks for %s (%s)\n", t.Name, t.PluginPath)
+					}
+				}
 			}
 		}
 	}
