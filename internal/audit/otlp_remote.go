@@ -31,6 +31,7 @@ type otlpScopeSpans struct {
 type otlpSpan struct {
 	TraceID           string         `json:"traceId"`
 	SpanID            string         `json:"spanId"`
+	ParentSpanID      string         `json:"parentSpanId,omitempty"`
 	Name              string         `json:"name"`
 	Kind              int            `json:"kind"`
 	StartTimeUnixNano string         `json:"startTimeUnixNano"`
@@ -142,6 +143,7 @@ func ExportOTLPTraceWithAuth(endpoint, bearerToken string, rec OTelAuditRecord) 
 							{
 								TraceID:           rec.TraceID,
 								SpanID:            rec.SpanID,
+								ParentSpanID:      rec.ParentSpanID,
 								Name:              spanName,
 								Kind:              1, // SPAN_KIND_INTERNAL
 								StartTimeUnixNano: strconv.FormatInt(startNs, 10),

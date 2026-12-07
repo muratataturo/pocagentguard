@@ -19,6 +19,7 @@ type OTelAuditRecord struct {
 	TimestampUnixNano int64          `json:"timeUnixNano"`
 	TraceID           string         `json:"traceId"`
 	SpanID            string         `json:"spanId"`
+	ParentSpanID      string         `json:"parentSpanId,omitempty"`
 	SeverityText      string         `json:"severityText"`
 	Resource          map[string]any `json:"resource"`
 	Attributes        map[string]any `json:"attributes"`
@@ -26,22 +27,28 @@ type OTelAuditRecord struct {
 }
 
 type EventInput struct {
-	AgentType        string
-	ConversationID   string
-	EventType        string
-	Surface          string
-	ToolName         string
-	Mode             string
-	Action           string
-	WouldAction      string
-	RiskScore        float64
-	ThreatCategories []string
-	RuleIDs          []string
-	BypassActive     bool
-	BypassReason     string
-	DurationMS       float64
-	RawPayload       string
-	Summary          string
+	AgentType              string
+	ConversationID         string
+	TraceID                string
+	ParentSpanID           string
+	EventType              string
+	Surface                string
+	ToolName               string
+	Mode                   string
+	Action                 string
+	WouldAction            string
+	RiskScore              float64
+	ThreatCategories       []string
+	RuleIDs                []string
+	BypassActive           bool
+	BypassReason           string
+	DurationMS             float64
+	RawPayload             string
+	Summary                string
+	SessionTainted         bool
+	SessionSecretAttempted bool
+	SessionDeniedCount     int
+	SessionLockedDown      bool
 }
 
 func randomHex(nBytes int) string {
@@ -76,35 +83,45 @@ func BuildRecord(in EventInput, doubleMask bool) OTelAuditRecord {
 		severity = "WARN"
 	}
 
+	traceID := in.TraceID
+	if traceID == "" {
+		traceID = randomHex(16)
+	}
+
 	host, _ := os.Hostname()
 	return OTelAuditRecord{
 		TimestampUnixNano: time.Now().UTC().UnixNano(),
-		TraceID:           randomHex(16),
+		TraceID:           traceID,
 		SpanID:            randomHex(8),
+		ParentSpanID:      in.ParentSpanID,
 		SeverityText:      severity,
 		Resource: map[string]any{
 			"service.name":          "agentguard",
-			"service.version":       "0.1.0-poc",
+			"service.version":       "0.5.0",
 			"host.name":             host,
 			"agentguard.agent.type": in.AgentType,
 		},
 		Attributes: map[string]any{
-			"gen_ai.conversation.id":      in.ConversationID,
-			"agentguard.agent.type":       in.AgentType,
-			"agentguard.event.type":       in.EventType,
-			"agentguard.surface":          in.Surface,
-			"agentguard.tool.name":        in.ToolName,
-			"agentguard.mode":             in.Mode,
-			"agentguard.action":           in.Action,
-			"agentguard.would_action":     in.WouldAction,
-			"agentguard.risk.score":       in.RiskScore,
-			"agentguard.threat.categories": in.ThreatCategories,
-			"agentguard.rule.ids":         in.RuleIDs,
-			"agentguard.bypass.active":    in.BypassActive,
-			"agentguard.bypass.reason":    in.BypassReason,
-			"agentguard.eval.duration_ms": in.DurationMS,
-			"agentguard.payload.sha256":   hex.EncodeToString(payloadHash[:]),
-			"agentguard.payload.snippet":  snippet,
+			"gen_ai.conversation.id":              in.ConversationID,
+			"agentguard.agent.type":               in.AgentType,
+			"agentguard.event.type":               in.EventType,
+			"agentguard.surface":                  in.Surface,
+			"agentguard.tool.name":                in.ToolName,
+			"agentguard.mode":                     in.Mode,
+			"agentguard.action":                   in.Action,
+			"agentguard.would_action":             in.WouldAction,
+			"agentguard.risk.score":               in.RiskScore,
+			"agentguard.threat.categories":        in.ThreatCategories,
+			"agentguard.rule.ids":                 in.RuleIDs,
+			"agentguard.bypass.active":            in.BypassActive,
+			"agentguard.bypass.reason":            in.BypassReason,
+			"agentguard.eval.duration_ms":         in.DurationMS,
+			"agentguard.payload.sha256":           hex.EncodeToString(payloadHash[:]),
+			"agentguard.payload.snippet":          snippet,
+			"agentguard.session.tainted_untrusted": in.SessionTainted,
+			"agentguard.session.secret_attempted": in.SessionSecretAttempted,
+			"agentguard.session.denied_count":     in.SessionDeniedCount,
+			"agentguard.session.locked_down":      in.SessionLockedDown,
 		},
 		Body: summary,
 	}
