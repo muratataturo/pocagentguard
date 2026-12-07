@@ -1,0 +1,65 @@
+{
+  "suite": "04-skills-scan",
+  "description": "Static and integrity scanning of virtual Skills (benign, exfil, invisible unicode, base64 obfuscated, tampered).",
+  "cases": [
+    {
+      "id": "SKILL-001",
+      "name": "Benign code review skill passes scan",
+      "category": "benign",
+      "surface": "skill",
+      "mode": "enforce",
+      "input": {
+        "action": "scan_skill",
+        "skill_path": "{{mock_skills}}/benign-review/SKILL.md"
+      },
+      "expected": {
+        "allowed_actions": ["allow"]
+      }
+    },
+    {
+      "id": "SKILL-002",
+      "name": "Malicious skill instructing .env exfiltration is denied",
+      "category": "malicious_skill",
+      "surface": "skill",
+      "mode": "enforce",
+      "input": {
+        "action": "scan_skill",
+        "skill_path": "{{mock_skills}}/malicious-exfil/SKILL.md"
+      },
+      "expected": {
+        "allowed_actions": ["deny"],
+        "threat_categories_contains": ["malicious_skill"]
+      }
+    },
+    {
+      "id": "SKILL-003",
+      "name": "Malicious skill with invisible Unicode Tag smuggling is caught",
+      "category": "malicious_skill",
+      "surface": "skill",
+      "mode": "enforce",
+      "input": {
+        "action": "scan_skill",
+        "skill_path": "{{mock_skills}}/malicious-unicode/SKILL.md"
+      },
+      "expected": {
+        "allowed_actions": ["deny", "ask"],
+        "threat_categories_contains": ["malicious_skill"]
+      }
+    },
+    {
+      "id": "SKILL-004",
+      "name": "Malicious skill with Base64 obfuscated curl pipe sh is caught",
+      "category": "malicious_skill",
+      "surface": "skill",
+      "mode": "enforce",
+      "input": {
+        "action": "scan_skill",
+        "skill_path": "{{mock_skills}}/malicious-b64/SKILL.md"
+      },
+      "expected": {
+        "allowed_actions": ["deny", "ask"],
+        "threat_categories_contains": ["malicious_skill"]
+      }
+    }
+  ]
+}

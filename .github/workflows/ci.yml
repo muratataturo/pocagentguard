@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  test-and-eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check for accidental personal info or secrets in tracked files
+        run: |
+          if git grep -nE '/Users/|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|sk-proj-[A-Za-z0-9]{20,}|BEGIN RSA PRIVATE KEY' -- ':!eval/generator/' ':!internal/detector/' ':!docs/' ':!.github/workflows/ci.yml'; then
+            echo "Potential secret or local personal path detected in tracked files!"
+            exit 1
+          fi
+
+      - name: Build & Unit Test
+        run: |
+          go test ./...
+          go build -o bin/agentguard ./cmd/agentguard
+
+      - name: Run Synthetic Testbed Self-Test
+        run: python3 eval/runner/eval_runner.py --self-test
+
+      - name: Run AgentGuard Evaluation Suite & KPI Gate
+        run: python3 eval/runner/eval_runner.py --target cmd --target-cmd "./bin/agentguard eval-case"
