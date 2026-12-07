@@ -1,7 +1,5 @@
 # AgentGuard
 
-[![CI](https://github.com/muratataturo/pocagentguard/actions/workflows/ci.yml/badge.svg)](https://github.com/muratataturo/pocagentguard/actions/workflows/ci.yml)
-
 Claude Code / Codex / Antigravity などの Coding Agent における外部接続面（MCP / WebSearch / Tool / Skills / CLI）を保護し、OpenTelemetry（OTel）形式の監査ログで可視化するセキュリティガードプラグインです。
 
 ## クイックインストール
@@ -31,11 +29,16 @@ agentguard mcp-proxy --server <name> -- <upstream-mcp-command...>
 agentguard report
 ```
 
-## 自動評価スイートの実行（合成データ仮想環境）
+## ローカル CI・自動評価スイートの実行
 
 ```bash
-python3 eval/runner/eval_runner.py --self-test
-python3 eval/runner/eval_runner.py --target cmd --target-cmd "./bin/agentguard eval-case"
+# ローカル CI 一括実行（機密/個人情報スキャン + go vet/test -race + ビルド + 仮想環境検証 + KPI ゲート）
+./scripts/ci.sh
+# または
+make ci
+
+# git push 前に自動でローカル CI を走らせる pre-push フックを導入
+./scripts/install-hooks.sh
 ```
 
 ## 設計ドキュメント

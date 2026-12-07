@@ -172,6 +172,12 @@ func main() {
 			fatal(err)
 		}
 
+	case "lock":
+		handleLock(args)
+
+	case "wrap-mcp":
+		handleWrapMCP(args)
+
 	case "report":
 		printReport(cfg.AuditLogPath)
 
@@ -258,6 +264,8 @@ Usage:
   agentguard status
   agentguard hook --agent <antigravity|claude-code> --event <Event>
   agentguard scan skill <path/to/SKILL.md>
+  agentguard lock [--lockfile <path>] <skill|verify> <path/to/SKILL.md>
+  agentguard wrap-mcp --config <mcp_config.json> [--bin <agentguard-bin>]
   agentguard mcp-proxy --server <name> -- <upstream-cmd...>
   agentguard report
   agentguard audit verify [--file <path>] [--json]
