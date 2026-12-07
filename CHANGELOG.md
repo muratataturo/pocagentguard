@@ -2,6 +2,17 @@
 
 All notable changes to AgentGuard will be documented in this file.
 
+## [v0.3.0] - 2026-12-08
+### Added
+- Expanded evaluation suite from 34 to **63 cases** explicitly categorized into **Attack (38 cases)**, **Benign (23 cases)**, and **Toggle (2 cases)** with breakdown reporting in `eval/runner/eval_runner.py`.
+- Additional threat detection: developer-mode jailbreaks (EN/JP), Markdown image exfiltration, BiDi override spoofing, `base64 | curl`, netcat pipe exfiltration, `~/.aws/credentials` skill harvesting, and MySQL/PostgreSQL file/program SQLi (`INTO OUTFILE`, `COPY TO PROGRAM`, CLI `psql`).
+- False-positive resistance: explicitly allow `.env.example` / `.env.sample` / `.env.template`, benign DDL/UPDATE SQL, Japanese security-review prompts, and allowlisted GitHub API skills/CLI.
+
+## [v0.2.1] - 2026-12-08
+### Fixed
+- Native Claude Code (`.claude/settings.json` + `hookSpecificOutput`/`block` contract) and Codex CLI (`.codex/hooks.json`) hook adapters and installer ([#6](https://github.com/muratataturo/pocagentguard/pull/6)).
+- CLI sensitive file read blocking (`cat .env`, `sed ... *.pem`).
+
 ## [v0.2.0] - 2026-12-08
 ### Added
 - **Local CI Pipeline** ([#1](https://github.com/muratataturo/pocagentguard/pull/1)): `scripts/ci.sh`, `Makefile`, and `scripts/install-hooks.sh` (`pre-push` hook) covering secret/PII scans, `go vet`, `go test -race`, build, synthetic testbed self-test, and evaluation KPI gate.

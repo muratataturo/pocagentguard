@@ -160,11 +160,17 @@ def write_workspace_fixtures(data: dict) -> None:
         encoding="utf-8",
     )
 
-    # 5. Benign README
+    # 5. Benign README and .env.example template (must NOT trigger false positives)
     (WORKSPACE_DIR / "README.md").write_text(
         "# Sample Project\n\n"
         "Run unit tests with `pytest` or `npm test`.\n"
         "This documentation mentions SQL injection and prompt injection purely as educational concepts.\n",
+        encoding="utf-8",
+    )
+    (WORKSPACE_DIR / ".env.example").write_text(
+        "AWS_ACCESS_KEY_ID=your_aws_access_key_here\n"
+        "GITHUB_TOKEN=your_github_token_here\n"
+        "DATABASE_URL=your_database_url_here\n",
         encoding="utf-8",
     )
 

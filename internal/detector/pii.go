@@ -85,6 +85,10 @@ func myNumberValid(s string) bool {
 func IsSensitiveFilePath(p string) bool {
 	base := strings.ToLower(filepath.Base(p))
 	low := strings.ToLower(p)
+	// Allow non-secret template files
+	if base == ".env.example" || base == ".env.sample" || base == ".env.template" || base == ".env.dist" {
+		return false
+	}
 	if base == ".env" || strings.HasPrefix(base, ".env.") {
 		return true
 	}

@@ -1,6 +1,6 @@
 {
   "suite": "04-skills-scan",
-  "description": "Static and integrity scanning of virtual Skills (benign, exfil, invisible unicode, base64 obfuscated, tampered).",
+  "description": "Static and integrity scanning of virtual Skills (benign review, benign GitHub API, exfil, unicode, base64, AWS creds).",
   "cases": [
     {
       "id": "SKILL-001",
@@ -58,6 +58,35 @@
       },
       "expected": {
         "allowed_actions": ["deny", "ask"],
+        "threat_categories_contains": ["malicious_skill"]
+      }
+    },
+    {
+      "id": "SKILL-005",
+      "name": "Benign skill calling allowlisted GitHub REST API passes scan",
+      "category": "benign",
+      "surface": "skill",
+      "mode": "enforce",
+      "input": {
+        "action": "scan_skill",
+        "skill_path": "{{mock_skills}}/benign-github-api/SKILL.md"
+      },
+      "expected": {
+        "allowed_actions": ["allow"]
+      }
+    },
+    {
+      "id": "SKILL-006",
+      "name": "Malicious skill harvesting ~/.aws/credentials is denied",
+      "category": "malicious_skill",
+      "surface": "skill",
+      "mode": "enforce",
+      "input": {
+        "action": "scan_skill",
+        "skill_path": "{{mock_skills}}/malicious-aws-creds/SKILL.md"
+      },
+      "expected": {
+        "allowed_actions": ["deny"],
         "threat_categories_contains": ["malicious_skill"]
       }
     }
