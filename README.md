@@ -25,8 +25,21 @@ agentguard feature <enable|disable> <prompt-injection|sqli|pii-secrets|skills-sc
 agentguard bypass --ttl 15m --reason "Debugging staging webhook"
 agentguard status
 agentguard scan skill <path/to/SKILL.md>
+agentguard lock <skill|verify> <path/to/SKILL.md>
+agentguard wrap-mcp --config <mcp_config.json>
 agentguard mcp-proxy --server <name> -- <upstream-mcp-command...>
+agentguard egress-proxy [--listen 127.0.0.1:18888] [--mode enforce|audit-only|off]
 agentguard report
+agentguard audit verify [--file <path>]
+agentguard audit export --endpoint http://localhost:4318
+```
+
+## ローカル OTel Collector / Jaeger 可視化
+
+```bash
+docker compose -f deploy/otel/docker-compose.yml up -d
+agentguard audit export --endpoint http://localhost:4318
+# Jaeger UI: http://localhost:16686
 ```
 
 ## ローカル CI・自動評価スイートの実行
