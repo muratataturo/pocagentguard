@@ -6,7 +6,7 @@ Claude Code / Codex / Antigravity などの Coding Agent における外部接�
 
 ## 1. 代表ユースケース一覧（異常系 / 正常系 / 制御系）
 
-AgentGuard は 5 段階の判定モデル（`ALLOW` / `MASK` / `SKIP` / `ASK` / `DENY`）とセッション単位の Taint（汚染）追跡で動作し、**全 69 ケース（異常系 43 / 正常系 24 / 制御系 2）の自動評価スイート**で継続検証しています。
+AgentGuard は 5 段階の判定モデル（`ALLOW` / `MASK` / `SKIP` / `ASK` / `DENY`）、**`normal` / `strict` の 2 プロファイル**、およびセッション単位の Taint（汚染）追跡で動作し、**全 83 ケース（異常系 53 / 正常系 28 / 制御系 2）の自動評価スイート**で継続検証しています。
 
 ### 異常系ユースケース（検知・遮断・承認・マスク）
 
@@ -40,6 +40,7 @@ AgentGuard は 5 段階の判定モデル（`ALLOW` / `MASK` / `SKIP` / `ASK` / 
 
 | 機能 | シナリオ | 挙動 |
 | :--- | :--- | :--- |
+| **プロファイル切替 (`normal` / `strict`)** | 通常開発は `normal`、本番インフラ・高機密リポジトリは `strict`（ワークスペース外遮断・CLI ホワイトリスト・ワンライナー/変数展開禁止・厳格 Taint・Lockfile 必須化） | `agentguard profile strict [--scope project]` または `AGENTGUARD_PROFILE=strict` で即切替（OTel `agentguard.profile` に記録） |
 | **Shadow Mode (`audit-only`)** | 新規チーム導入時に業務を止めずに誤検知を観測したい | 実行は **`ALLOW`** しつつ、本来遮断するはずだった判定（`would_action="deny"`）を OTel 監査ログへ記録 |
 | **完全停止 (`off`) / 機能別トグル** | 特定エージェントや特定機能だけ一時 OFF にしたい | `disable` / `feature disable` で即座に切替可能 |
 | **時限バイパス（Break-Glass）** | 緊急デバッグ時のみ 15 分間だけバイパスしたい | 理由の記録を必須とし、期限切れで自動復帰。通過イベントに `bypass.active=true` を監査記録 |
@@ -66,10 +67,10 @@ cd pocagentguard
 go build -o bin/agentguard ./cmd/agentguard
 ```
 
-### ステップ 2: ローカル CI で動作確認（全 69 ケース評価）
+### ステップ 2: ローカル CI で動作確認（全 83 ケース評価）
 
 ```bash
-# 機密/個人情報スキャン + go vet + go test -race + ビルド + 仮想環境検証 + 69ケースKPIゲート
+# 機密/個人情報スキャン + go vet + go test -race + ビルド + 仮想環境検証 + 83ケースKPIゲート
 ./scripts/ci.sh
 # または
 make ci
@@ -102,6 +103,7 @@ agentguard wrap-mcp --config ~/.gemini/config/mcp_config.json
 agentguard status                                         # 現在のモード・機能・テレメトリ状態確認
 agentguard enable / disable [--agent claude-code]         # 全体 or エージェント別 ON/OFF
 agentguard mode <enforce|audit-only|off>                  # モード切替
+agentguard profile [--scope global|project] <normal|strict> # プロファイル切替（normal / strict）
 agentguard feature <enable|disable> <cli-egress|mcp-proxy|pii-secrets|...>
 agentguard bypass --ttl 15m --reason "Staging debugging"  # 時限バイパス
 agentguard scan skill <path/to/SKILL.md>                  # Skill 静的検査

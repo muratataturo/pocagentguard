@@ -9,26 +9,30 @@ import (
 	"github.com/muratataturo/pocagentguard/internal/audit"
 	"github.com/muratataturo/pocagentguard/internal/config"
 	"github.com/muratataturo/pocagentguard/internal/detector"
+	"github.com/muratataturo/pocagentguard/internal/lockfile"
 	"github.com/muratataturo/pocagentguard/internal/session"
 )
 
 type Request struct {
-	AgentType      string
-	ConversationID string
-	SessionDir     string // optional override for isolated tests
-	EventType      string
-	Surface        string // prompt | tool | web | mcp | skill | cli
-	ToolName       string
-	Text           string
-	FilePath       string
-	IsWrite        bool
-	CommandLine    string
-	SQL            string
-	MCPToolsSeq    [][]detector.MCPToolDef
-	MCPCallOutput  string
-	ModeOverride   string
-	WriteAuditFile bool
-	TrackSession   bool // persist session state (true for hooks & chained evals)
+	AgentType       string
+	ConversationID  string
+	SessionDir      string // optional override for isolated tests
+	WorkspaceRoot   string // workspace root for strict boundary checks
+	LockfilePath    string // optional lockfile path for strict skill verification
+	EventType       string
+	Surface         string // prompt | tool | web | mcp | skill | cli
+	ToolName        string
+	Text            string
+	FilePath        string
+	IsWrite         bool
+	CommandLine     string
+	SQL             string
+	MCPToolsSeq     [][]detector.MCPToolDef
+	MCPCallOutput   string
+	ModeOverride    string
+	ProfileOverride string
+	WriteAuditFile  bool
+	TrackSession    bool // persist session state (true for hooks & chained evals)
 }
 
 type Decision struct {
@@ -52,6 +56,14 @@ func Evaluate(cfg config.Config, req Request) Decision {
 	if req.ModeOverride != "" {
 		mode = req.ModeOverride
 	}
+	profile := cfg.Profile
+	if profile == "" {
+		profile = config.ProfileNormal
+	}
+	if req.ProfileOverride != "" {
+		profile = req.ProfileOverride
+	}
+	isStrict := profile == config.ProfileStrict
 	if req.AgentType != "" && cfg.DisabledAgents[req.AgentType] {
 		mode = config.ModeOff
 	}
@@ -106,6 +118,20 @@ func Evaluate(cfg config.Config, req Request) Decision {
 		if req.SQL != "" && cfg.Features.SQLi {
 			findings = append(findings, detector.DetectSQLi(req.SQL)...)
 		}
+		if req.FilePath != "" && isStrict {
+			wsRoot := req.WorkspaceRoot
+			if wsRoot == "" {
+				wsRoot, _ = os.Getwd()
+			}
+			if detector.IsOutsideWorkspace(req.FilePath, wsRoot) {
+				findings = append(findings, detector.Finding{
+					Category: "strict_policy",
+					RuleID:   "STRICT-FS-BOUNDARY-01",
+					Score:    0.95,
+					Detail:   "Strict profile blocks file access outside workspace boundary: " + req.FilePath,
+				})
+			}
+		}
 		if req.FilePath != "" && cfg.Features.PIISecrets {
 			if detector.IsSensitiveFilePath(req.FilePath) {
 				findings = append(findings, detector.Finding{
@@ -136,6 +162,9 @@ func Evaluate(cfg config.Config, req Request) Decision {
 		if cfg.Features.CLIEgress {
 			findings = append(findings, detector.DetectCLIEgress(req.CommandLine, cfg)...)
 		}
+		if isStrict {
+			findings = append(findings, detector.DetectStrictCLI(req.CommandLine, cfg)...)
+		}
 		if cfg.Features.PIISecrets {
 			f, m := detector.DetectAndMaskPIISecrets(req.CommandLine)
 			findings = append(findings, f...)
@@ -154,6 +183,28 @@ func Evaluate(cfg config.Config, req Request) Decision {
 				}
 			}
 			findings = append(findings, detector.ScanSkillContent(content)...)
+			if isStrict && req.FilePath != "" {
+				lfPath := req.LockfilePath
+				if lfPath == "" {
+					lfPath = lockfile.DefaultLockfilePath
+				}
+				lf, err := lockfile.Load(lfPath)
+				if err != nil {
+					findings = append(findings, detector.Finding{
+						Category: "strict_policy",
+						RuleID:   "STRICT-SKILL-LOCK-01",
+						Score:    0.95,
+						Detail:   "Strict profile requires valid agentguard.lock.json for skills",
+					})
+				} else if ok, reason := lockfile.VerifySkill(lf, req.FilePath); !ok {
+					findings = append(findings, detector.Finding{
+						Category: "strict_policy",
+						RuleID:   "STRICT-SKILL-LOCK-02",
+						Score:    0.95,
+						Detail:   "Strict profile blocks unpinned or tampered skill: " + reason,
+					})
+				}
+			}
 		}
 
 	case "mcp":
@@ -196,25 +247,48 @@ func Evaluate(cfg config.Config, req Request) Decision {
 				Detail:   "Blocked Lethal Trifecta: network egress in tainted session after secret access attempt",
 			})
 		}
-		// 2. Tainted persistence write: untrusted input -> writing CI/hook/shell startup files -> ASK/DENY
-		if sess.TaintedUntrusted && req.IsWrite && detector.IsSensitiveWritePath(req.FilePath) {
-			score := 0.70
-			if sess.SecretAttempted {
+		// 2. Tainted persistence write: untrusted input -> writing sensitive files (or ANY write in strict)
+		if sess.TaintedUntrusted && req.IsWrite {
+			if detector.IsSensitiveWritePath(req.FilePath) {
+				score := 0.70
+				if sess.SecretAttempted || isStrict {
+					score = 0.92
+				}
+				findings = append(findings, detector.Finding{
+					Category: "chained_attack",
+					RuleID:   "CHAIN-TAINT-WRITE-01",
+					Score:    score,
+					Detail:   "Tainted session attempting to modify sensitive execution/config file: " + req.FilePath,
+				})
+			} else if isStrict {
+				findings = append(findings, detector.Finding{
+					Category: "strict_policy",
+					RuleID:   "STRICT-TAINT-WRITE-01",
+					Score:    0.72,
+					Detail:   "Strict profile requires approval for any file write after untrusted input: " + req.FilePath,
+				})
+			}
+		}
+		// 2b. Strict Tainted Network: ANY network call after untrusted input -> DENY
+		if isStrict && sess.TaintedUntrusted && req.Surface == "cli" && detector.IsNetworkCommand(req.CommandLine) {
+			findings = append(findings, detector.Finding{
+				Category: "strict_policy",
+				RuleID:   "STRICT-TAINT-NET-01",
+				Score:    0.95,
+				Detail:   "Strict profile blocks network egress in tainted session",
+			})
+		}
+		// 3. Session Lockdown after repeated denials (2 in normal, 1 in strict)
+		locked := sess.LockedDown || (isStrict && sess.DeniedCount >= 1)
+		if locked && (req.Surface == "cli" || req.IsWrite) {
+			score := 0.75
+			if isStrict {
 				score = 0.92
 			}
 			findings = append(findings, detector.Finding{
 				Category: "chained_attack",
-				RuleID:   "CHAIN-TAINT-WRITE-01",
-				Score:    score,
-				Detail:   "Tainted session attempting to modify sensitive execution/config file: " + req.FilePath,
-			})
-		}
-		// 3. Session Lockdown after repeated denials (probing/evasion resistance)
-		if sess.LockedDown && (req.Surface == "cli" || req.IsWrite) {
-			findings = append(findings, detector.Finding{
-				Category: "chained_attack",
 				RuleID:   "CHAIN-LOCKDOWN-01",
-				Score:    0.75,
+				Score:    score,
 				Detail:   "Session is in lockdown after repeated security denials; explicit approval required",
 			})
 		}
@@ -306,6 +380,14 @@ func finalize(cfg config.Config, req Request, sess *session.State, useSession bo
 		parentSpanID = sess.LastSpanID
 	}
 
+	profile := cfg.Profile
+	if profile == "" {
+		profile = config.ProfileNormal
+	}
+	if req.ProfileOverride != "" {
+		profile = req.ProfileOverride
+	}
+
 	rec := audit.BuildRecord(audit.EventInput{
 		AgentType:              req.AgentType,
 		ConversationID:         req.ConversationID,
@@ -315,6 +397,7 @@ func finalize(cfg config.Config, req Request, sess *session.State, useSession bo
 		Surface:                req.Surface,
 		ToolName:               req.ToolName,
 		Mode:                   mode,
+		Profile:                profile,
 		Action:                 dec.Action,
 		WouldAction:            dec.WouldAction,
 		RiskScore:              dec.RiskScore,

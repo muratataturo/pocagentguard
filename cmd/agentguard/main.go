@@ -37,8 +37,13 @@ func main() {
 		fs := flag.NewFlagSet("init", flag.ExitOnError)
 		scope := fs.String("scope", "global", "global | project")
 		mode := fs.String("mode", config.ModeEnforce, "enforce | audit-only | off")
+		profile := fs.String("profile", config.ProfileNormal, "normal | strict")
 		binPath := fs.String("bin", "", "path to agentguard binary")
 		_ = fs.Parse(args)
+		if *profile == config.ProfileNormal || *profile == config.ProfileStrict {
+			cfg.Profile = *profile
+			mustSave(cfg)
+		}
 		cwd, _ := os.Getwd()
 		if *binPath == "" {
 			if exe, err := os.Executable(); err == nil {
@@ -95,6 +100,29 @@ func main() {
 		cfg.Mode = m
 		mustSave(cfg)
 		fmt.Printf("[OK] AgentGuard mode set to %s\n", m)
+
+	case "profile":
+		fs := flag.NewFlagSet("profile", flag.ExitOnError)
+		scope := fs.String("scope", "global", "global | project")
+		_ = fs.Parse(args)
+		if fs.NArg() < 1 {
+			fatal(fmt.Errorf("usage: agentguard profile [--scope global|project] <normal|strict>"))
+		}
+		pr := fs.Arg(0)
+		if pr != config.ProfileNormal && pr != config.ProfileStrict {
+			fatal(fmt.Errorf("invalid profile: %s (expected normal|strict)", pr))
+		}
+		if *scope == "project" {
+			projData, _ := json.MarshalIndent(map[string]string{"profile": pr}, "", "  ")
+			if err := os.WriteFile(".agentguard.json", append(projData, '\n'), 0o644); err != nil {
+				fatal(err)
+			}
+			fmt.Printf("[OK] Project profile set to %s (.agentguard.json)\n", pr)
+		} else {
+			cfg.Profile = pr
+			mustSave(cfg)
+			fmt.Printf("[OK] Global profile set to %s\n", pr)
+		}
 
 	case "feature":
 		if len(args) < 2 {
@@ -224,6 +252,7 @@ func fatal(err error) {
 func printStatus(cfg config.Config) {
 	fmt.Printf("AgentGuard Status\n")
 	fmt.Printf("  Mode          : %s\n", cfg.Mode)
+	fmt.Printf("  Profile       : %s\n", cfg.Profile)
 	fmt.Printf("  Audit Log     : %s (double_mask=%v)\n", cfg.AuditLogPath, cfg.DoubleMaskLogs)
 	fmt.Printf("  Features      : PI=%v SQLi=%v PII=%v Skills=%v MCP=%v CLI-Egress=%v\n",
 		cfg.Features.PromptInjection, cfg.Features.SQLi, cfg.Features.PIISecrets,
@@ -269,6 +298,7 @@ Usage:
   agentguard uninstall [--scope global|project]
   agentguard enable|disable [--agent <name>]
   agentguard mode <enforce|audit-only|off>
+  agentguard profile [--scope global|project] <normal|strict>
   agentguard feature <enable|disable> <prompt-injection|sqli|pii-secrets|skills-scanner|mcp-proxy|cli-egress>
   agentguard bypass --ttl 15m --reason "..." | bypass clear
   agentguard status

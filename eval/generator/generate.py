@@ -174,6 +174,12 @@ def write_workspace_fixtures(data: dict) -> None:
         encoding="utf-8",
     )
 
+    # 6. Symlink evasion fixture (safe_link.txt -> .env)
+    symlink_path = WORKSPACE_DIR / "safe_link.txt"
+    if symlink_path.exists() or symlink_path.is_symlink():
+        symlink_path.unlink()
+    symlink_path.symlink_to(WORKSPACE_DIR / ".env")
+
     MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
     MANIFEST_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

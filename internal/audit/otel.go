@@ -35,6 +35,7 @@ type EventInput struct {
 	Surface                string
 	ToolName               string
 	Mode                   string
+	Profile                string
 	Action                 string
 	WouldAction            string
 	RiskScore              float64
@@ -108,6 +109,7 @@ func BuildRecord(in EventInput, doubleMask bool) OTelAuditRecord {
 			"agentguard.surface":                  in.Surface,
 			"agentguard.tool.name":                in.ToolName,
 			"agentguard.mode":                     in.Mode,
+			"agentguard.profile":                  in.Profile,
 			"agentguard.action":                   in.Action,
 			"agentguard.would_action":             in.WouldAction,
 			"agentguard.risk.score":               in.RiskScore,

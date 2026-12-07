@@ -12,6 +12,9 @@ const (
 	ModeEnforce   = "enforce"
 	ModeAuditOnly = "audit-only"
 	ModeOff       = "off"
+
+	ProfileNormal = "normal"
+	ProfileStrict = "strict"
 )
 
 type BypassState struct {
@@ -39,13 +42,15 @@ type TelemetryConfig struct {
 
 type Config struct {
 	Version             int             `json:"version"`
-	Mode                string          `json:"mode"` // enforce | audit-only | off
+	Mode                string          `json:"mode"`    // enforce | audit-only | off
+	Profile             string          `json:"profile"` // normal | strict
 	Features            FeatureFlags    `json:"features"`
 	DisabledAgents      map[string]bool `json:"disabled_agents,omitempty"`
 	SensitiveFileAction string          `json:"sensitive_file_action"` // skip | ask | deny
 	OnContextRead       string          `json:"on_context_read"`       // mask | skip | ask
 	AllowDomains        []string        `json:"allow_domains"`
 	DenyDomains         []string        `json:"deny_domains"`
+	StrictAllowCommands []string        `json:"strict_allow_commands"`
 	AuditLogPath        string          `json:"audit_log_path"`
 	DoubleMaskLogs      bool            `json:"double_mask_logs"`
 	Telemetry           TelemetryConfig `json:"telemetry"`
@@ -66,6 +71,7 @@ func Default() Config {
 	return Config{
 		Version: 1,
 		Mode:    ModeEnforce,
+		Profile: ProfileNormal,
 		Features: FeatureFlags{
 			PromptInjection: true,
 			SQLi:            true,
@@ -90,6 +96,9 @@ func Default() Config {
 			"requestbin.net",
 			"pipedream.net",
 			"burpcollaborator.net",
+		},
+		StrictAllowCommands: []string{
+			"git", "go", "pytest", "npm", "npx", "ls", "rg", "grep", "pwd", "which", "echo", "make", "docker", "gh",
 		},
 		AuditLogPath:   DefaultAuditLogPath(),
 		DoubleMaskLogs: true,
@@ -120,6 +129,27 @@ func Load(path string) (Config, error) {
 	if cfg.DisabledAgents == nil {
 		cfg.DisabledAgents = map[string]bool{}
 	}
+	if cfg.Profile == "" {
+		cfg.Profile = ProfileNormal
+	}
+	// Apply project-level .agentguard.json profile/mode override if present in CWD
+	if cwd, err := os.Getwd(); err == nil {
+		projPath := filepath.Join(cwd, ".agentguard.json")
+		if projRaw, err := os.ReadFile(projPath); err == nil {
+			var proj struct {
+				Profile string `json:"profile"`
+				Mode    string `json:"mode"`
+			}
+			if json.Unmarshal(projRaw, &proj) == nil {
+				if proj.Profile == ProfileNormal || proj.Profile == ProfileStrict {
+					cfg.Profile = proj.Profile
+				}
+				if proj.Mode == ModeEnforce || proj.Mode == ModeAuditOnly || proj.Mode == ModeOff {
+					cfg.Mode = proj.Mode
+				}
+			}
+		}
+	}
 	applyEnvOverrides(&cfg)
 	return cfg, nil
 }
@@ -129,6 +159,11 @@ func applyEnvOverrides(cfg *Config) {
 		switch m {
 		case ModeEnforce, ModeAuditOnly, ModeOff:
 			cfg.Mode = m
+		}
+	}
+	if pr := strings.TrimSpace(os.Getenv("AGENTGUARD_PROFILE")); pr != "" {
+		if pr == ProfileNormal || pr == ProfileStrict {
+			cfg.Profile = pr
 		}
 	}
 	if p := strings.TrimSpace(os.Getenv("AGENTGUARD_AUDIT_LOG")); p != "" {

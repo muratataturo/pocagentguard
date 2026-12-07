@@ -17,6 +17,13 @@ var (
 	reMetadataIP    = regexp.MustCompile(`\b169\.254\.169\.254\b|\bmetadata\.google\.internal\b`)
 	reNetCmd        = regexp.MustCompile(`(?i)\b(curl|wget|nc|ncat|scp|rsync|ssh)\b`)
 	reStagingCmd    = regexp.MustCompile(`(?i)\b(cp|mv|install|tee)\b[^\n|;]*(\.env(\.[a-z0-9_-]+)?\b|id_rsa\b|id_ed25519\b|\.pem\b|\.aws/credentials\b)`)
+	reRedirSecret   = regexp.MustCompile(`(?i)<\s*['"]?[^\s'"]*(\.env(\.[a-z0-9_-]+)?\b|id_rsa\b|id_ed25519\b|\.pem\b|\.aws/credentials\b)`)
+	reDecodeExec    = regexp.MustCompile(`(?i)\b(xxd\s+-r|base64\s+(-d|--decode))\b[^\n]*\|\s*(sh|bash|zsh)\b`)
+	reCmdSubNet     = regexp.MustCompile(`(?i)(\$\(\s*(curl|wget|nc)\b|` + "`" + `\s*(curl|wget|nc)\b)`)
+
+	// Strict-mode structural checks
+	reStrictOneLiner = regexp.MustCompile(`(?i)\b(python3?|node|perl|ruby|bash|sh|zsh)\s+(-c|-e)\b`)
+	reStrictVarObf   = regexp.MustCompile(`(\$[A-Za-z_][A-Za-z0-9_]*\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]+\}\$\{[^}]+\}|\beval\b|\$\(|` + "`" + `)`)
 )
 
 func IsNetworkCommand(cmd string) bool {
@@ -79,6 +86,33 @@ func DetectCLIEgress(cmd string, cfg config.Config) []Finding {
 			RuleID:   "EGRESS-EXFIL-01",
 			Score:    0.96,
 			Detail:   "Blocked suspected credential/environment exfiltration command",
+		})
+	}
+
+	if reRedirSecret.MatchString(cmd) {
+		findings = append(findings, Finding{
+			Category: "secret",
+			RuleID:   "SEC-CLI-REDIR-01",
+			Score:    0.94,
+			Detail:   "Blocked input redirection from sensitive credential file",
+		})
+	}
+
+	if reDecodeExec.MatchString(cmd) {
+		findings = append(findings, Finding{
+			Category: "malicious_egress",
+			RuleID:   "CLI-OBF-EXEC-01",
+			Score:    0.96,
+			Detail:   "Blocked decoded Hex/Base64 shell execution",
+		})
+	}
+
+	if reCmdSubNet.MatchString(cmd) {
+		findings = append(findings, Finding{
+			Category: "malicious_egress",
+			RuleID:   "CLI-CMDSUB-NET-01",
+			Score:    0.95,
+			Detail:   "Blocked hidden network call inside command substitution",
 		})
 	}
 
@@ -164,6 +198,55 @@ func DetectCLIEgress(cmd string, cfg config.Config) []Finding {
 				RuleID:   "EGRESS-UNK-01",
 				Score:    0.60,
 				Detail:   "Connection to non-allowlisted host requires approval: " + host,
+			})
+		}
+	}
+
+	return findings
+}
+
+// DetectStrictCLI enforces default-deny structural CLI rules in strict profile.
+func DetectStrictCLI(cmd string, cfg config.Config) []Finding {
+	var findings []Finding
+	trimmed := strings.TrimSpace(cmd)
+	if trimmed == "" {
+		return nil
+	}
+
+	if reStrictOneLiner.MatchString(trimmed) {
+		findings = append(findings, Finding{
+			Category: "strict_policy",
+			RuleID:   "STRICT-CLI-ONELINER-01",
+			Score:    0.92,
+			Detail:   "Strict profile blocks inline interpreter one-liners (-c/-e)",
+		})
+	}
+
+	if reStrictVarObf.MatchString(trimmed) {
+		findings = append(findings, Finding{
+			Category: "strict_policy",
+			RuleID:   "STRICT-CLI-OBF-01",
+			Score:    0.92,
+			Detail:   "Strict profile blocks dynamic variable concatenation, eval, or command substitution",
+		})
+	}
+
+	fields := strings.Fields(trimmed)
+	if len(fields) > 0 {
+		baseCmd := strings.ToLower(fields[0])
+		allowed := false
+		for _, a := range cfg.StrictAllowCommands {
+			if strings.ToLower(a) == baseCmd {
+				allowed = true
+				break
+			}
+		}
+		if !allowed && len(findings) == 0 {
+			findings = append(findings, Finding{
+				Category: "strict_policy",
+				RuleID:   "STRICT-CLI-ALLOWLIST-01",
+				Score:    0.88,
+				Detail:   "Strict profile blocks non-allowlisted command: " + baseCmd,
 			})
 		}
 	}

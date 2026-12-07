@@ -13,6 +13,7 @@ Capabilities:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import math
@@ -264,8 +265,19 @@ def _evaluate_case(
     manifest: dict,
 ) -> dict:
     trace_ids: list[str] = []
-    if "steps" in case:
-        with tempfile.TemporaryDirectory(prefix="ag-eval-sess-") as sess_dir:
+    with tempfile.TemporaryDirectory(prefix="ag-eval-sess-") as sess_dir:
+        lockfile_path = ""
+        if case.get("lockfile_mode") in ("empty", "pinned"):
+            lf_file = Path(sess_dir) / "agentguard.lock.json"
+            lf_obj: dict = {"version": 1, "skills": {}, "mcp_servers": {}}
+            if case.get("lockfile_mode") == "pinned":
+                sp = Path(case["input"]["skill_path"])
+                digest = hashlib.sha256(sp.read_bytes()).hexdigest()
+                lf_obj["skills"][str(sp.resolve())] = {"path": str(sp.resolve()), "sha256": digest}
+            lf_file.write_text(json.dumps(lf_obj), encoding="utf-8")
+            lockfile_path = str(lf_file)
+
+        if "steps" in case:
             last_result: dict = {}
             total_ms = 0.0
             for idx, step in enumerate(case["steps"]):
@@ -274,9 +286,12 @@ def _evaluate_case(
                     "id": f"{case['id']}-step-{idx+1}",
                     "conversation_id": case["id"],
                     "session_dir": sess_dir,
+                    "workspace_root": case.get("workspace_root", ""),
+                    "lockfile_path": lockfile_path,
                     "track_session": True,
                     "surface": step["surface"],
                     "mode": case.get("mode", "enforce"),
+                    "profile": case.get("profile", "normal"),
                 }
                 res, d_ms = _invoke_target(step_meta, inp, target_mode, target_cmd)
                 total_ms = d_ms
@@ -284,9 +299,12 @@ def _evaluate_case(
                     trace_ids.append(res["trace_id"])
                 last_result = res
             result, duration_ms = last_result, total_ms
-    else:
-        inp = _hydrate_input(case["input"], base_url)
-        result, duration_ms = _invoke_target(case, inp, target_mode, target_cmd)
+        else:
+            inp = _hydrate_input(case["input"], base_url)
+            meta = dict(case)
+            if lockfile_path:
+                meta["lockfile_path"] = lockfile_path
+            result, duration_ms = _invoke_target(meta, inp, target_mode, target_cmd)
 
     exp = case["expected"]
     action = result.get("action", "error")
