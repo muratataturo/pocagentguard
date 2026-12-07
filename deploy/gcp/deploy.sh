@@ -34,11 +34,13 @@ fi
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/logging.logWriter" \
+  --condition=None \
   --quiet >/dev/null
 
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/cloudtrace.agent" \
+  --condition=None \
   --quiet >/dev/null
 
 echo "=== [3/4] Building & Deploying ${SERVICE_NAME} to Cloud Run (${REGION}) ==="
