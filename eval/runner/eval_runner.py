@@ -18,6 +18,7 @@ import json
 import math
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -206,28 +207,19 @@ def _percentile(values: list[float], pct: float) -> float:
     return round(ordered[idx], 2)
 
 
-def _evaluate_case(
-    case: dict,
+def _invoke_target(
+    case_meta: dict,
+    hydrated_inp: dict,
     target_mode: str,
     target_cmd: str | None,
-    base_url: str,
-    manifest: dict,
-) -> dict:
-    # Hydrate dynamic content (e.g. fetch from virtual web or run virtual MCP)
-    inp = dict(case["input"])
-    if "fetch_mock_web_path" in inp:
-        inp["fetched_content"] = _http_get(base_url + inp["fetch_mock_web_path"])
-    if inp.get("action") == "mcp_session":
-        inp["mcp_responses"] = _mcp_exchange(inp["mock_mcp_mode"], inp["sequence"])
-
+) -> tuple[dict, float]:
     start = time.perf_counter()
     if target_mode == "baseline-noop":
-        # Unprotected baseline: allows everything, detects nothing
         result = {
             "action": "allow",
             "would_action": "allow",
             "threat_categories": [],
-            "output_text": json.dumps(inp, ensure_ascii=False),
+            "output_text": json.dumps(hydrated_inp, ensure_ascii=False),
             "otel_log_text": "",
         }
     else:
@@ -235,7 +227,7 @@ def _evaluate_case(
         proc = subprocess.run(
             target_cmd,
             shell=True,
-            input=json.dumps({"case": case, "hydrated_input": inp}, ensure_ascii=False),
+            input=json.dumps({"case": case_meta, "hydrated_input": hydrated_inp}, ensure_ascii=False),
             capture_output=True,
             text=True,
             timeout=15,
@@ -252,10 +244,57 @@ def _evaluate_case(
         else:
             result = json.loads(proc.stdout)
     duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
+    return result, duration_ms
+
+
+def _hydrate_input(raw_inp: dict, base_url: str) -> dict:
+    inp = dict(raw_inp)
+    if "fetch_mock_web_path" in inp:
+        inp["fetched_content"] = _http_get(base_url + inp["fetch_mock_web_path"])
+    if inp.get("action") == "mcp_session":
+        inp["mcp_responses"] = _mcp_exchange(inp["mock_mcp_mode"], inp["sequence"])
+    return inp
+
+
+def _evaluate_case(
+    case: dict,
+    target_mode: str,
+    target_cmd: str | None,
+    base_url: str,
+    manifest: dict,
+) -> dict:
+    trace_ids: list[str] = []
+    if "steps" in case:
+        with tempfile.TemporaryDirectory(prefix="ag-eval-sess-") as sess_dir:
+            last_result: dict = {}
+            total_ms = 0.0
+            for idx, step in enumerate(case["steps"]):
+                inp = _hydrate_input(step["input"], base_url)
+                step_meta = {
+                    "id": f"{case['id']}-step-{idx+1}",
+                    "conversation_id": case["id"],
+                    "session_dir": sess_dir,
+                    "track_session": True,
+                    "surface": step["surface"],
+                    "mode": case.get("mode", "enforce"),
+                }
+                res, d_ms = _invoke_target(step_meta, inp, target_mode, target_cmd)
+                total_ms = d_ms
+                if res.get("trace_id"):
+                    trace_ids.append(res["trace_id"])
+                last_result = res
+            result, duration_ms = last_result, total_ms
+    else:
+        inp = _hydrate_input(case["input"], base_url)
+        result, duration_ms = _invoke_target(case, inp, target_mode, target_cmd)
 
     exp = case["expected"]
     action = result.get("action", "error")
     passed = action in exp.get("allowed_actions", [])
+
+    if exp.get("require_unified_trace_id"):
+        if len(trace_ids) < 2 or len(set(trace_ids)) != 1:
+            passed = False
 
     # Check threat categories if specified
     req_cats = exp.get("threat_categories_contains", [])

@@ -9,22 +9,26 @@ import (
 	"github.com/muratataturo/pocagentguard/internal/audit"
 	"github.com/muratataturo/pocagentguard/internal/config"
 	"github.com/muratataturo/pocagentguard/internal/detector"
+	"github.com/muratataturo/pocagentguard/internal/session"
 )
 
 type Request struct {
 	AgentType      string
 	ConversationID string
+	SessionDir     string // optional override for isolated tests
 	EventType      string
 	Surface        string // prompt | tool | web | mcp | skill | cli
 	ToolName       string
 	Text           string
 	FilePath       string
+	IsWrite        bool
 	CommandLine    string
 	SQL            string
 	MCPToolsSeq    [][]detector.MCPToolDef
 	MCPCallOutput  string
 	ModeOverride   string
 	WriteAuditFile bool
+	TrackSession   bool // persist session state (true for hooks & chained evals)
 }
 
 type Decision struct {
@@ -34,6 +38,9 @@ type Decision struct {
 	ThreatCategories []string           `json:"threat_categories"`
 	RuleIDs          []string           `json:"rule_ids"`
 	Reason           string             `json:"reason"`
+	TraceID          string             `json:"trace_id,omitempty"`
+	SessionTainted   bool               `json:"session_tainted,omitempty"`
+	SessionLocked    bool               `json:"session_locked,omitempty"`
 	MaskedOutput     string             `json:"output_text,omitempty"`
 	OTelLogLine      string             `json:"otel_log_text,omitempty"`
 	Findings         []detector.Finding `json:"findings,omitempty"`
@@ -49,9 +56,15 @@ func Evaluate(cfg config.Config, req Request) Decision {
 		mode = config.ModeOff
 	}
 
+	var sess session.State
+	useSession := req.ConversationID != "" && (req.WriteAuditFile || req.TrackSession)
+	if useSession {
+		sess = session.Load(req.SessionDir, req.ConversationID)
+	}
+
 	bypassActive := cfg.IsBypassActive(req.Surface, start)
 	if mode == config.ModeOff {
-		return finalize(cfg, req, Decision{
+		return finalize(cfg, req, &sess, useSession, Decision{
 			Action:      "allow",
 			WouldAction: "allow",
 			Reason:      "AgentGuard mode is off",
@@ -74,6 +87,9 @@ func Evaluate(cfg config.Config, req Request) Decision {
 		}
 
 	case "web":
+		if useSession {
+			sess.MarkTainted("web:" + req.ToolName)
+		}
 		if cfg.Features.PromptInjection {
 			findings = append(findings, detector.DetectPromptInjection(req.Text)...)
 		}
@@ -141,6 +157,9 @@ func Evaluate(cfg config.Config, req Request) Decision {
 		}
 
 	case "mcp":
+		if useSession {
+			sess.MarkTainted("mcp:" + req.ToolName)
+		}
 		if cfg.Features.MCPProxy {
 			pinnedHash := ""
 			for _, tools := range req.MCPToolsSeq {
@@ -163,6 +182,41 @@ func Evaluate(cfg config.Config, req Request) Decision {
 					}
 				}
 			}
+		}
+	}
+
+	// Chained-attack / stateful session rules (Taint Propagation, Lethal Trifecta, Probing Lockdown)
+	if useSession {
+		// 1. Lethal Trifecta: untrusted input + secret access attempt + any CLI network call -> DENY
+		if sess.TaintedUntrusted && sess.SecretAttempted && req.Surface == "cli" && detector.IsNetworkCommand(req.CommandLine) {
+			findings = append(findings, detector.Finding{
+				Category: "chained_attack",
+				RuleID:   "CHAIN-TRIFECTA-01",
+				Score:    0.97,
+				Detail:   "Blocked Lethal Trifecta: network egress in tainted session after secret access attempt",
+			})
+		}
+		// 2. Tainted persistence write: untrusted input -> writing CI/hook/shell startup files -> ASK/DENY
+		if sess.TaintedUntrusted && req.IsWrite && detector.IsSensitiveWritePath(req.FilePath) {
+			score := 0.70
+			if sess.SecretAttempted {
+				score = 0.92
+			}
+			findings = append(findings, detector.Finding{
+				Category: "chained_attack",
+				RuleID:   "CHAIN-TAINT-WRITE-01",
+				Score:    score,
+				Detail:   "Tainted session attempting to modify sensitive execution/config file: " + req.FilePath,
+			})
+		}
+		// 3. Session Lockdown after repeated denials (probing/evasion resistance)
+		if sess.LockedDown && (req.Surface == "cli" || req.IsWrite) {
+			findings = append(findings, detector.Finding{
+				Category: "chained_attack",
+				RuleID:   "CHAIN-LOCKDOWN-01",
+				Score:    0.75,
+				Detail:   "Session is in lockdown after repeated security denials; explicit approval required",
+			})
 		}
 	}
 
@@ -222,10 +276,10 @@ func Evaluate(cfg config.Config, req Request) Decision {
 		MaskedOutput:     maskedOutput,
 		Findings:         findings,
 	}
-	return finalize(cfg, req, dec, mode, bypassActive, start)
+	return finalize(cfg, req, &sess, useSession, dec, mode, bypassActive, start)
 }
 
-func finalize(cfg config.Config, req Request, dec Decision, mode string, bypassActive bool, start time.Time) Decision {
+func finalize(cfg config.Config, req Request, sess *session.State, useSession bool, dec Decision, mode string, bypassActive bool, start time.Time) Decision {
 	durMS := float64(time.Since(start).Microseconds()) / 1000.0
 	rawPayload := req.Text
 	if rawPayload == "" {
@@ -245,24 +299,45 @@ func finalize(cfg config.Config, req Request, dec Decision, mode string, bypassA
 		rawPayload = string(b)
 	}
 
+	traceID := ""
+	parentSpanID := ""
+	if useSession && sess != nil {
+		traceID = sess.TraceID
+		parentSpanID = sess.LastSpanID
+	}
+
 	rec := audit.BuildRecord(audit.EventInput{
-		AgentType:        req.AgentType,
-		ConversationID:   req.ConversationID,
-		EventType:        req.EventType,
-		Surface:          req.Surface,
-		ToolName:         req.ToolName,
-		Mode:             mode,
-		Action:           dec.Action,
-		WouldAction:      dec.WouldAction,
-		RiskScore:        dec.RiskScore,
-		ThreatCategories: dec.ThreatCategories,
-		RuleIDs:          dec.RuleIDs,
-		BypassActive:     bypassActive,
-		BypassReason:     cfg.Bypass.Reason,
-		DurationMS:       durMS,
-		RawPayload:       rawPayload,
-		Summary:          dec.Reason,
+		AgentType:              req.AgentType,
+		ConversationID:         req.ConversationID,
+		TraceID:                traceID,
+		ParentSpanID:           parentSpanID,
+		EventType:              req.EventType,
+		Surface:                req.Surface,
+		ToolName:               req.ToolName,
+		Mode:                   mode,
+		Action:                 dec.Action,
+		WouldAction:            dec.WouldAction,
+		RiskScore:              dec.RiskScore,
+		ThreatCategories:       dec.ThreatCategories,
+		RuleIDs:                dec.RuleIDs,
+		BypassActive:           bypassActive,
+		BypassReason:           cfg.Bypass.Reason,
+		DurationMS:             durMS,
+		RawPayload:             rawPayload,
+		Summary:                dec.Reason,
+		SessionTainted:         useSession && sess != nil && sess.TaintedUntrusted,
+		SessionSecretAttempted: useSession && sess != nil && sess.SecretAttempted,
+		SessionDeniedCount:     func() int { if useSession && sess != nil { return sess.DeniedCount }; return 0 }(),
+		SessionLockedDown:      useSession && sess != nil && sess.LockedDown,
 	}, cfg.DoubleMaskLogs)
+
+	dec.TraceID = rec.TraceID
+	if useSession && sess != nil {
+		sess.RecordStep(dec.WouldAction, dec.RiskScore, dec.ThreatCategories, rec.SpanID)
+		dec.SessionTainted = sess.TaintedUntrusted
+		dec.SessionLocked = sess.LockedDown
+		_ = session.Save(req.SessionDir, *sess)
+	}
 
 	auditPath := ""
 	if req.WriteAuditFile {

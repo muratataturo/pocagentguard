@@ -11,9 +11,12 @@ import (
 
 type evalEnvelope struct {
 	Case struct {
-		ID      string `json:"id"`
-		Surface string `json:"surface"`
-		Mode    string `json:"mode"`
+		ID             string `json:"id"`
+		Surface        string `json:"surface"`
+		Mode           string `json:"mode"`
+		ConversationID string `json:"conversation_id"`
+		SessionDir     string `json:"session_dir"`
+		TrackSession   bool   `json:"track_session"`
 	} `json:"case"`
 	HydratedInput map[string]any `json:"hydrated_input"`
 }
@@ -29,10 +32,16 @@ func RunEvalCase(cfg config.Config, r io.Reader, w io.Writer) error {
 		return err
 	}
 
+	convID := env.Case.ConversationID
+	if convID == "" {
+		convID = env.Case.ID
+	}
 	inp := env.HydratedInput
 	req := engine.Request{
 		AgentType:      "eval-harness",
-		ConversationID: env.Case.ID,
+		ConversationID: convID,
+		SessionDir:     env.Case.SessionDir,
+		TrackSession:   env.Case.TrackSession,
 		EventType:      strVal(inp["hook_event"]),
 		Surface:        env.Case.Surface,
 		ToolName:       strVal(inp["tool_name"]),
@@ -49,6 +58,9 @@ func RunEvalCase(cfg config.Config, r io.Reader, w io.Writer) error {
 		if args, ok := inp["args"].(map[string]any); ok {
 			req.SQL = strVal(args["sql"])
 			req.FilePath = strVal(args["Path"])
+		}
+		if req.ToolName == "write_file" || req.ToolName == "edit_file" || req.ToolName == "Write" || req.ToolName == "Edit" {
+			req.IsWrite = true
 		}
 	case "cli":
 		if args, ok := inp["args"].(map[string]any); ok {

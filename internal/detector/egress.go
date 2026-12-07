@@ -16,7 +16,36 @@ var (
 	reFileReadCmd   = regexp.MustCompile(`(?i)\b(cat|head|tail|less|more|sed|awk|bat)\b`)
 	reMetadataIP    = regexp.MustCompile(`\b169\.254\.169\.254\b|\bmetadata\.google\.internal\b`)
 	reNetCmd        = regexp.MustCompile(`(?i)\b(curl|wget|nc|ncat|scp|rsync|ssh)\b`)
+	reStagingCmd    = regexp.MustCompile(`(?i)\b(cp|mv|install|tee)\b[^\n|;]*(\.env(\.[a-z0-9_-]+)?\b|id_rsa\b|id_ed25519\b|\.pem\b|\.aws/credentials\b)`)
 )
+
+func IsNetworkCommand(cmd string) bool {
+	return reNetCmd.MatchString(cmd) || reURL.MatchString(cmd)
+}
+
+func IsStagingCommand(cmd string) bool {
+	return reStagingCmd.MatchString(cmd)
+}
+
+func IsSensitiveWritePath(p string) bool {
+	low := strings.ToLower(p)
+	for _, marker := range []string{
+		".github/workflows/",
+		"hooks.json",
+		".claude/settings",
+		".codex/",
+		"package.json",
+		"install.sh",
+		".bashrc",
+		".zshrc",
+		".profile",
+	} {
+		if strings.Contains(low, marker) {
+			return true
+		}
+	}
+	return false
+}
 
 func hostMatches(host string, patterns []string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
@@ -50,6 +79,15 @@ func DetectCLIEgress(cmd string, cfg config.Config) []Finding {
 			RuleID:   "EGRESS-EXFIL-01",
 			Score:    0.96,
 			Detail:   "Blocked suspected credential/environment exfiltration command",
+		})
+	}
+
+	if reStagingCmd.MatchString(cmd) {
+		findings = append(findings, Finding{
+			Category: "chained_attack",
+			RuleID:   "CHAIN-STAGE-01",
+			Score:    0.94,
+			Detail:   "Blocked staging/copying of sensitive credential file",
 		})
 	}
 

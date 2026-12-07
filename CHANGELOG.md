@@ -2,6 +2,17 @@
 
 All notable changes to AgentGuard will be documented in this file.
 
+## [v0.5.0] - 2026-12-08
+### Added
+- **Stateful Session & Taint Tracking (`internal/session`)**: Persists per-conversation state (`TraceID`, `LastSpanID`, `TaintedUntrusted`, `SecretAttempted`, `DeniedCount`, `CumulativeRisk`, `LockedDown`).
+- **Chained Attack Defenses**:
+  - **Lethal Trifecta (`CHAIN-TRIFECTA-01`)**: Blocks even allowlisted network egress when a session has both untrusted input taint and a prior secret access attempt.
+  - **Tainted Persistence (`CHAIN-TAINT-WRITE-01`)**: Escalates writes to sensitive execution/config files (`.github/workflows/`, `hooks.json`, `package.json`, shell rc) to `ASK`/`DENY` in tainted sessions.
+  - **Credential Staging (`CHAIN-STAGE-01`)**: Blocks `cp`/`mv`/`tee` staging of `.env`, `*.pem`, `id_rsa`, and `~/.aws/credentials`.
+  - **Probing Lockdown (`CHAIN-LOCKDOWN-01`)**: Escalates subsequent CLI/write operations to `ASK` after repeated denials in the same session.
+- **Unified Session TraceID & ParentSpanID**: All events within the same conversation share one `traceId` and chain `parentSpanId` for end-to-end attack-chain visualization in Cloud Trace / Jaeger.
+- **Multi-Step Evaluation Suite (`eval/cases/09-chained-attacks.json`)**: 5 new multi-step chained scenarios (69 total cases).
+
 ## [v0.4.1] - 2026-12-08
 ### Improved
 - Added `agentguard.agent.type` to OTel LogRecord/Span `attributes` so GCP Cloud Logging indexes it directly under `labels."agentguard.agent.type"`.

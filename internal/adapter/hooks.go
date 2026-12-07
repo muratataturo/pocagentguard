@@ -102,6 +102,10 @@ func populateToolRequest(req *engine.Request, toolName string, args map[string]a
 	case low == "read" || strings.Contains(low, "read_file") || strings.Contains(low, "view_file"):
 		req.Surface = "tool"
 		req.FilePath = strArg("Path", "path", "file_path", "AbsolutePath")
+	case low == "write" || low == "edit" || strings.Contains(low, "write_file") || strings.Contains(low, "edit_file"):
+		req.Surface = "tool"
+		req.IsWrite = true
+		req.FilePath = strArg("Path", "path", "file_path", "AbsolutePath")
 	case low == "webfetch" || strings.Contains(low, "web_fetch") || strings.Contains(low, "fetch"):
 		req.Surface = "cli"
 		if u := strArg("url", "Url", "URL"); u != "" {
