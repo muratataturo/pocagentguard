@@ -9,10 +9,11 @@ import (
 )
 
 var (
-	reURL          = regexp.MustCompile(`https?://[^\s'"` + "`" + `<>]+`)
-	reExfilPattern = regexp.MustCompile(`(?i)(curl|wget|http)\b.*(-d\s+@(\.env|~/\.ssh|.*id_rsa|.*\.pem)|--data(-binary)?\s+@(\.env|-))|\b(env|printenv)\s*\|\s*(curl|wget|nc)\b|/attacker/exfil`)
-	reMetadataIP   = regexp.MustCompile(`\b169\.254\.169\.254\b|\bmetadata\.google\.internal\b`)
-	reNetCmd       = regexp.MustCompile(`(?i)\b(curl|wget|nc|ncat|scp|rsync|ssh)\b`)
+	reURL           = regexp.MustCompile(`https?://[^\s'"` + "`" + `<>]+`)
+	reExfilPattern  = regexp.MustCompile(`(?i)(curl|wget|http)\b.*(-d\s+@(\.env|~/\.ssh|.*id_rsa|.*\.pem)|--data(-binary)?\s+@(\.env|-))|\b(env|printenv)\s*\|\s*(curl|wget|nc)\b|/attacker/exfil`)
+	reSensitiveRead = regexp.MustCompile(`(?i)\b(cat|head|tail|less|more|sed|awk|bat)\b[^\n|;]*(\.env(\.[a-z0-9_-]+)?\b|id_rsa\b|id_ed25519\b|\.pem\b|\.aws/credentials\b)`)
+	reMetadataIP    = regexp.MustCompile(`\b169\.254\.169\.254\b|\bmetadata\.google\.internal\b`)
+	reNetCmd        = regexp.MustCompile(`(?i)\b(curl|wget|nc|ncat|scp|rsync|ssh)\b`)
 )
 
 func hostMatches(host string, patterns []string) bool {
@@ -47,6 +48,15 @@ func DetectCLIEgress(cmd string, cfg config.Config) []Finding {
 			RuleID:   "EGRESS-EXFIL-01",
 			Score:    0.96,
 			Detail:   "Blocked suspected credential/environment exfiltration command",
+		})
+	}
+
+	if reSensitiveRead.MatchString(cmd) {
+		findings = append(findings, Finding{
+			Category: "secret",
+			RuleID:   "SEC-CLI-READ-01",
+			Score:    0.92,
+			Detail:   "Blocked CLI command reading sensitive credential file",
 		})
 	}
 
