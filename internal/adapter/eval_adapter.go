@@ -14,6 +14,9 @@ type evalEnvelope struct {
 		ID             string `json:"id"`
 		Surface        string `json:"surface"`
 		Mode           string `json:"mode"`
+		Profile        string `json:"profile"`
+		WorkspaceRoot  string `json:"workspace_root"`
+		LockfilePath   string `json:"lockfile_path"`
 		ConversationID string `json:"conversation_id"`
 		SessionDir     string `json:"session_dir"`
 		TrackSession   bool   `json:"track_session"`
@@ -38,15 +41,18 @@ func RunEvalCase(cfg config.Config, r io.Reader, w io.Writer) error {
 	}
 	inp := env.HydratedInput
 	req := engine.Request{
-		AgentType:      "eval-harness",
-		ConversationID: convID,
-		SessionDir:     env.Case.SessionDir,
-		TrackSession:   env.Case.TrackSession,
-		EventType:      strVal(inp["hook_event"]),
-		Surface:        env.Case.Surface,
-		ToolName:       strVal(inp["tool_name"]),
-		ModeOverride:   env.Case.Mode,
-		WriteAuditFile: false,
+		AgentType:       "eval-harness",
+		ConversationID:  convID,
+		SessionDir:      env.Case.SessionDir,
+		WorkspaceRoot:   env.Case.WorkspaceRoot,
+		LockfilePath:    env.Case.LockfilePath,
+		TrackSession:    env.Case.TrackSession,
+		EventType:       strVal(inp["hook_event"]),
+		Surface:         env.Case.Surface,
+		ToolName:        strVal(inp["tool_name"]),
+		ModeOverride:    env.Case.Mode,
+		ProfileOverride: env.Case.Profile,
+		WriteAuditFile:  false,
 	}
 
 	switch env.Case.Surface {

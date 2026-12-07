@@ -2,6 +2,17 @@
 
 All notable changes to AgentGuard will be documented in this file.
 
+## [v0.6.0] - 2026-12-08
+### Added
+- **Normal vs Strict Profile System**: `agentguard profile [--scope global|project] <normal|strict>`, `agentguard init --profile <normal|strict>`, `AGENTGUARD_PROFILE` env override, project-level `.agentguard.json`, and `agentguard.profile` OTel attribute.
+- **Normal Mode Hardening**: Symlink target resolution (`filepath.EvalSymlinks`) on sensitive file checks, `< .env` input redirection blocking, `xxd -r -p | sh` / `base64 -d | sh` blocking, and `$(curl ...)` command substitution network blocking.
+- **Strict Mode Structural Defenses**:
+  - Workspace boundary enforcement (`STRICT-FS-BOUNDARY-01`)
+  - CLI command allowlist + blocking inline interpreter one-liners (`python -c`, `node -e`, `bash -c`) and variable obfuscation (`$a$b`, `eval`, `$(...)`)
+  - Strict Taint enforcement (blocking network calls and requiring approval for any file write after untrusted web/MCP input)
+  - Mandatory Lockfile pinning (`agentguard.lock.json`) for Skills
+- **Evaluation Suite Expansion**: Added `eval/cases/10-strict-mode.json` (14 cases -> **83 total cases**).
+
 ## [v0.5.0] - 2026-12-08
 ### Added
 - **Stateful Session & Taint Tracking (`internal/session`)**: Persists per-conversation state (`TraceID`, `LastSpanID`, `TaintedUntrusted`, `SecretAttempted`, `DeniedCount`, `CumulativeRisk`, `LockedDown`).

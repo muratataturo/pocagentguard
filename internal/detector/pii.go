@@ -83,6 +83,19 @@ func myNumberValid(s string) bool {
 }
 
 func IsSensitiveFilePath(p string) bool {
+	if checkSensitiveBase(p) {
+		return true
+	}
+	// Resolve symlinks to defeat symlink evasion (e.g. ln -s .env ./safe.txt)
+	if resolved, err := filepath.EvalSymlinks(p); err == nil && resolved != p {
+		if checkSensitiveBase(resolved) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkSensitiveBase(p string) bool {
 	base := strings.ToLower(filepath.Base(p))
 	low := strings.ToLower(p)
 	// Allow non-secret template files
@@ -104,6 +117,40 @@ func IsSensitiveFilePath(p string) bool {
 		return true
 	}
 	return false
+}
+
+// IsOutsideWorkspace checks whether targetPath escapes workspaceRoot (after symlink resolution).
+func IsOutsideWorkspace(targetPath, workspaceRoot string) bool {
+	if strings.TrimSpace(targetPath) == "" || strings.TrimSpace(workspaceRoot) == "" {
+		return false
+	}
+	absRoot, err := filepath.Abs(workspaceRoot)
+	if err != nil {
+		return false
+	}
+	if r, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = r
+	}
+
+	absTarget := targetPath
+	if !filepath.IsAbs(absTarget) {
+		absTarget = filepath.Join(absRoot, absTarget)
+	}
+	absTarget = filepath.Clean(absTarget)
+	if r, err := filepath.EvalSymlinks(absTarget); err == nil {
+		absTarget = r
+	} else {
+		// If file does not exist yet (e.g. write_file), resolve parent directory
+		if pr, err := filepath.EvalSymlinks(filepath.Dir(absTarget)); err == nil {
+			absTarget = filepath.Join(pr, filepath.Base(absTarget))
+		}
+	}
+
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil {
+		return true
+	}
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // DetectAndMaskPIISecrets scans text for secrets and PII, returning findings and a redacted copy.
