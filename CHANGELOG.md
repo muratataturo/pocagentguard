@@ -2,6 +2,13 @@
 
 All notable changes to AgentGuard will be documented in this file.
 
+## [v0.4.0] - 2026-12-08
+### Added
+- **Local / Remote Telemetry Switching**: `agentguard telemetry <status|target <off|local|remote>|set-remote --endpoint <url> --auth <gcloud-id-token|bearer-env|none>|test>`.
+- **Dual OTLP/HTTP Signal Export**: Exports both OTLP Logs (`/v1/logs`) and OTLP Traces (`/v1/traces`) with Bearer / `gcloud` identity token authentication.
+- **GCP Cloud Run OTel Collector Deployment**: Parameterized `deploy/gcp/` (`Dockerfile`, `otel-collector-gcp.yaml`, `deploy.sh`) exporting to Google Cloud Logging (`agentguard-audit`) and Google Cloud Trace with Cloud Run IAM authentication (`--no-allow-unauthenticated`).
+- **Comprehensive README**: Full catalog of representative attack/benign/toggle use cases, local setup guide, and local/remote OTel & GCP monitoring instructions.
+
 ## [v0.3.0] - 2026-12-08
 ### Added
 - Expanded evaluation suite from 34 to **63 cases** explicitly categorized into **Attack (38 cases)**, **Benign (23 cases)**, and **Toggle (2 cases)** with breakdown reporting in `eval/runner/eval_runner.py`.

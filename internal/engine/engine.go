@@ -270,5 +270,13 @@ func finalize(cfg config.Config, req Request, dec Decision, mode string, bypassA
 	}
 	line, _ := audit.AppendJSONL(auditPath, rec)
 	dec.OTelLogLine = line
+
+	if req.WriteAuditFile {
+		if ep, authMode, ok := cfg.ActiveOTLP(); ok {
+			if tok, err := audit.ResolveBearerToken(authMode); err == nil {
+				_ = audit.ExportOTLPAll(ep, tok, rec)
+			}
+		}
+	}
 	return dec
 }
