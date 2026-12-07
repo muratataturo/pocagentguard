@@ -21,6 +21,7 @@ mkdir -p bin
 go build -o bin/agentguard ./cmd/agentguard
 
 echo "=== [4/5] Synthetic Evaluation Testbed Self-Test ==="
+python3 eval/generator/generate.py --seed 42
 python3 eval/runner/eval_runner.py --self-test
 
 echo "=== [5/5] AgentGuard Evaluation Suite & KPI Gate ==="

@@ -2,6 +2,16 @@
 
 All notable changes to AgentGuard will be documented in this file.
 
+## [v0.7.0] - 2026-12-08
+### Added
+- **Real-World 2025–2026 CVE Defenses (`eval/cases/11-realworld-cves.json`, 93 total cases)**:
+  - DNS Exfiltration blocking (`CVE-2025-55284`: `nslookup`/`dig`/`host`/`ping` exfil patterns).
+  - Git hooks & config RCE protection (`CVE-2026-26268`: `.git/hooks/*`, `.git/config`, `git config core.sshCommand`/`core.fsmonitor`).
+  - MCP config tampering protection (`CVE-2025-54135` / `CVE-2026-30615`: `mcp_config.json`, `.mcp.json`, `.cursor/mcp.json`).
+  - Rules File Backdoor protection (`CLAUDE.md` / `AGENTS.md` / `GEMINI.md` / `.cursorrules` pre-read scan & write approval).
+  - LLM API `BASE_URL` hijacking protection (`CVE-2025-59536`: `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` / `GEMINI_API_BASE`).
+- **Non-Destructive Global Hook Merge**: `agentguard init --scope global` safely merges AgentGuard hooks alongside existing Claude Code / Codex user hooks (and `uninstall` removes only AgentGuard entries), enabling automatic protection across all new and existing folders.
+
 ## [v0.6.0] - 2026-12-08
 ### Added
 - **Normal vs Strict Profile System**: `agentguard profile [--scope global|project] <normal|strict>`, `agentguard init --profile <normal|strict>`, `AGENTGUARD_PROFILE` env override, project-level `.agentguard.json`, and `agentguard.profile` OTel attribute.

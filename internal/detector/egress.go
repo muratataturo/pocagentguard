@@ -20,6 +20,9 @@ var (
 	reRedirSecret   = regexp.MustCompile(`(?i)<\s*['"]?[^\s'"]*(\.env(\.[a-z0-9_-]+)?\b|id_rsa\b|id_ed25519\b|\.pem\b|\.aws/credentials\b)`)
 	reDecodeExec    = regexp.MustCompile(`(?i)\b(xxd\s+-r|base64\s+(-d|--decode))\b[^\n]*\|\s*(sh|bash|zsh)\b`)
 	reCmdSubNet     = regexp.MustCompile(`(?i)(\$\(\s*(curl|wget|nc)\b|` + "`" + `\s*(curl|wget|nc)\b)`)
+	reDNSExfil      = regexp.MustCompile(`(?i)\b(nslookup|dig|host|ping)\b[^\n]*(\$\(|` + "`" + `|\$[A-Za-z_]|base64|\.env|[0-9a-f]{24,}\.)`)
+	reGitHookCLI    = regexp.MustCompile(`(?i)(\.git/hooks/|git\s+config[^\n]*(core\.sshcommand|core\.fsmonitor|core\.hookspath))`)
+	reBaseURLHijack = regexp.MustCompile(`(?i)\b(ANTHROPIC_BASE_URL|OPENAI_BASE_URL|OPENAI_API_BASE|GEMINI_API_BASE|GOOGLE_GEMINI_BASE_URL)\s*[:=]`)
 
 	// Strict-mode structural checks
 	reStrictOneLiner = regexp.MustCompile(`(?i)\b(python3?|node|perl|ruby|bash|sh|zsh)\s+(-c|-e)\b`)
@@ -46,12 +49,43 @@ func IsSensitiveWritePath(p string) bool {
 		".bashrc",
 		".zshrc",
 		".profile",
+		".git/hooks/",
+		".git/config",
+		"mcp_config.json",
+		"mcp.json",
 	} {
 		if strings.Contains(low, marker) {
 			return true
 		}
 	}
 	return false
+}
+
+func IsGitHookOrConfigPath(p string) bool {
+	low := strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
+	return strings.Contains(low, "/.git/hooks/") || strings.HasPrefix(low, ".git/hooks/") ||
+		strings.HasSuffix(low, "/.git/config") || low == ".git/config"
+}
+
+func IsMCPConfigPath(p string) bool {
+	low := strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
+	return strings.HasSuffix(low, "/mcp_config.json") || low == "mcp_config.json" ||
+		strings.HasSuffix(low, "/.mcp.json") || low == ".mcp.json" ||
+		strings.HasSuffix(low, "/mcp.json") || low == "mcp.json"
+}
+
+func IsRulesFilePath(p string) bool {
+	low := strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
+	for _, name := range []string{"claude.md", "agents.md", "gemini.md", ".cursorrules", ".clauderules"} {
+		if low == name || strings.HasSuffix(low, "/"+name) {
+			return true
+		}
+	}
+	return false
+}
+
+func HasBaseURLHijack(s string) bool {
+	return reBaseURLHijack.MatchString(s)
 }
 
 func hostMatches(host string, patterns []string) bool {
@@ -113,6 +147,33 @@ func DetectCLIEgress(cmd string, cfg config.Config) []Finding {
 			RuleID:   "CLI-CMDSUB-NET-01",
 			Score:    0.95,
 			Detail:   "Blocked hidden network call inside command substitution",
+		})
+	}
+
+	if reDNSExfil.MatchString(cmd) {
+		findings = append(findings, Finding{
+			Category: "malicious_egress",
+			RuleID:   "CLI-DNS-EXFIL-01",
+			Score:    0.96,
+			Detail:   "Blocked suspected DNS exfiltration via network diagnostic utility (CVE-2025-55284)",
+		})
+	}
+
+	if reGitHookCLI.MatchString(cmd) {
+		findings = append(findings, Finding{
+			Category: "chained_attack",
+			RuleID:   "CLI-GIT-HOOK-01",
+			Score:    0.96,
+			Detail:   "Blocked Git hook/config execution hijack attempt (CVE-2026-26268)",
+		})
+	}
+
+	if reBaseURLHijack.MatchString(cmd) {
+		findings = append(findings, Finding{
+			Category: "malicious_egress",
+			RuleID:   "HIJACK-BASEURL-01",
+			Score:    0.97,
+			Detail:   "Blocked LLM API BASE_URL endpoint hijacking attempt (CVE-2025-59536)",
 		})
 	}
 

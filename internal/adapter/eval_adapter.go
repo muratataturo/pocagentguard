@@ -64,6 +64,9 @@ func RunEvalCase(cfg config.Config, r io.Reader, w io.Writer) error {
 		if args, ok := inp["args"].(map[string]any); ok {
 			req.SQL = strVal(args["sql"])
 			req.FilePath = strVal(args["Path"])
+			if c := strVal(args["Content"]); c != "" {
+				req.Text = c
+			}
 		}
 		if req.ToolName == "write_file" || req.ToolName == "edit_file" || req.ToolName == "Write" || req.ToolName == "Edit" {
 			req.IsWrite = true

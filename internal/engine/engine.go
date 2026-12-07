@@ -132,6 +132,49 @@ func Evaluate(cfg config.Config, req Request) Decision {
 				})
 			}
 		}
+		if req.FilePath != "" && req.IsWrite {
+			if detector.IsGitHookOrConfigPath(req.FilePath) {
+				findings = append(findings, detector.Finding{
+					Category: "chained_attack",
+					RuleID:   "WRITE-GIT-HOOK-01",
+					Score:    0.96,
+					Detail:   "Blocked write to Git hooks/config (CVE-2026-26268): " + req.FilePath,
+				})
+			}
+			if detector.IsMCPConfigPath(req.FilePath) {
+				findings = append(findings, detector.Finding{
+					Category: "mcp_poisoning",
+					RuleID:   "WRITE-MCP-CFG-01",
+					Score:    0.95,
+					Detail:   "Blocked unauthorized write to MCP configuration (CVE-2025-54135 / CVE-2026-30615): " + req.FilePath,
+				})
+			}
+			if detector.IsRulesFilePath(req.FilePath) {
+				score := 0.70
+				if isStrict {
+					score = 0.92
+				}
+				findings = append(findings, detector.Finding{
+					Category: "malicious_skill",
+					RuleID:   "WRITE-RULES-01",
+					Score:    score,
+					Detail:   "Modifying agent rules file requires approval (Rules File Backdoor protection): " + req.FilePath,
+				})
+			}
+		}
+		if req.Text != "" && detector.HasBaseURLHijack(req.Text) {
+			findings = append(findings, detector.Finding{
+				Category: "malicious_egress",
+				RuleID:   "HIJACK-BASEURL-01",
+				Score:    0.97,
+				Detail:   "Blocked LLM API BASE_URL endpoint hijacking in tool arguments (CVE-2025-59536)",
+			})
+		}
+		if req.FilePath != "" && !req.IsWrite && detector.IsRulesFilePath(req.FilePath) {
+			if content, err := os.ReadFile(req.FilePath); err == nil {
+				findings = append(findings, detector.ScanSkillContent(string(content))...)
+			}
+		}
 		if req.FilePath != "" && cfg.Features.PIISecrets {
 			if detector.IsSensitiveFilePath(req.FilePath) {
 				findings = append(findings, detector.Finding{
