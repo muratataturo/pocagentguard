@@ -175,6 +175,11 @@ func main() {
 	case "report":
 		printReport(cfg.AuditLogPath)
 
+	case "audit":
+		if err := runAuditCmd(cfg, args); err != nil {
+			fatal(err)
+		}
+
 	case "version", "--version", "-v":
 		fmt.Println("agentguard", version)
 
@@ -254,5 +259,7 @@ Usage:
   agentguard hook --agent <antigravity|claude-code> --event <Event>
   agentguard scan skill <path/to/SKILL.md>
   agentguard mcp-proxy --server <name> -- <upstream-cmd...>
-  agentguard report`)
+  agentguard report
+  agentguard audit verify [--file <path>] [--json]
+  agentguard audit export --endpoint <url> [--file <path>]`)
 }
