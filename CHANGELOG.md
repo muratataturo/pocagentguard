@@ -2,6 +2,18 @@
 
 All notable changes to AgentGuard will be documented in this file.
 
+## [v0.8.0] - 2026-12-12
+
+### Changed
+- Deny unsupported read masking and unsupported Codex approval requests. Inspect apply_patch destinations and record Web and MCP exposure. Reinstall hooks for PostToolUse.
+- Project settings may strengthen policy only. Protect policy changes, review common publish commands, and reject unlisted HTTP and CONNECT destinations in enforce mode.
+- Serialize session updates, isolate audit-only state and keep repeated review prompts from causing lockdown. Omit raw payload snippets from audit logs.
+- **MCP migration required**. In enforce mode, list tools first and approve each call separately in a trusted terminal. Unsupported methods and malformed results are blocked. See [verification and migration](docs/06-v0.8-verification.md).
+
+### Added
+- Optional `agentguard isolate` for disposable Docker execution with a pinned Go image and explicit inputs.
+- 99 cases with 118 step assertions, binary hook and mock MCP integration, and optional offline Docker task verification.
+
 ## [v0.7.0] - 2026-12-08
 ### Added
 - **Real-World 2025–2026 CVE Defenses (`eval/cases/11-realworld-cves.json`, 93 total cases)**:

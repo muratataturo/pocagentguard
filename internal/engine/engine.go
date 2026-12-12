@@ -14,6 +14,9 @@ import (
 )
 
 type Request struct {
+	Invalid         bool
+	External        bool
+	release         func()
 	AgentType       string
 	ConversationID  string
 	SessionDir      string // optional override for isolated tests
@@ -71,7 +74,14 @@ func Evaluate(cfg config.Config, req Request) Decision {
 	var sess session.State
 	useSession := req.ConversationID != "" && (req.WriteAuditFile || req.TrackSession)
 	if useSession {
-		sess = session.Load(req.SessionDir, req.ConversationID)
+		if mode == config.ModeAuditOnly {
+			req.ConversationID = "shadow:" + req.ConversationID
+		}
+		var err error
+		sess, req.release, err = session.Acquire(req.SessionDir, req.ConversationID)
+		if err != nil {
+			return finalize(cfg, req, nil, false, unavailable(mode), mode, false, start)
+		}
 	}
 
 	bypassActive := cfg.IsBypassActive(req.Surface, start)
@@ -87,7 +97,12 @@ func Evaluate(cfg config.Config, req Request) Decision {
 	maskedOutput := req.Text
 	recommendedAction := "allow"
 
+	if req.Invalid {
+		findings = append(findings, detector.Finding{Category: "invalid_request", RuleID: "HOOK-INVALID", Score: 1, Detail: "Unsupported or incomplete tool request"})
+	}
 	switch req.Surface {
+	case "unknown":
+		findings = append(findings, detector.Finding{Category: "unknown_tool", RuleID: "HOOK-UNKNOWN", Score: 0.7, Detail: "Unrecognized tool requires review"})
 	case "prompt":
 		if cfg.Features.PromptInjection {
 			findings = append(findings, detector.DetectPromptInjection(req.Text)...)
@@ -98,6 +113,19 @@ func Evaluate(cfg config.Config, req Request) Decision {
 			maskedOutput = m
 		}
 
+	case "mcp-request":
+		if useSession && (sess.SecretAttempted || sess.LockedDown) {
+			findings = append(findings, detector.Finding{Category: "chained_attack", RuleID: "MCP-SESSION", Score: 1, Detail: "Session cannot invoke external tools"})
+		}
+	case "search", "fetch":
+		if cfg.Features.PIISecrets {
+			f, _ := detector.DetectAndMaskPIISecrets(req.Text + req.CommandLine)
+			findings = append(findings, f...)
+		}
+		if req.Surface == "search" {
+			break
+		}
+		findings = append(findings, detector.DetectCLIEgress(req.CommandLine, cfg)...)
 	case "web":
 		if useSession {
 			sess.MarkTainted("web:" + req.ToolName)
@@ -118,12 +146,14 @@ func Evaluate(cfg config.Config, req Request) Decision {
 		if req.SQL != "" && cfg.Features.SQLi {
 			findings = append(findings, detector.DetectSQLi(req.SQL)...)
 		}
+		outside := false
 		if req.FilePath != "" && isStrict {
 			wsRoot := req.WorkspaceRoot
 			if wsRoot == "" {
 				wsRoot, _ = os.Getwd()
 			}
 			if detector.IsOutsideWorkspace(req.FilePath, wsRoot) {
+				outside = true
 				findings = append(findings, detector.Finding{
 					Category: "strict_policy",
 					RuleID:   "STRICT-FS-BOUNDARY-01",
@@ -133,6 +163,12 @@ func Evaluate(cfg config.Config, req Request) Decision {
 			}
 		}
 		if req.FilePath != "" && req.IsWrite {
+			if detector.IsSensitiveWritePath(req.FilePath) && !sess.TaintedUntrusted {
+				findings = append(findings, detector.Finding{Category: "publication", RuleID: "WRITE-PERSISTENCE", Score: 0.7, Detail: "Review changes to automation and startup files"})
+			}
+			if detector.IsGuardPath(req.FilePath) {
+				findings = append(findings, detector.Finding{Category: "guard_policy", RuleID: "GUARD-SELF-01", Score: 1, Detail: "Protected policy or hook file"})
+			}
 			if detector.IsGitHookOrConfigPath(req.FilePath) {
 				findings = append(findings, detector.Finding{
 					Category: "chained_attack",
@@ -162,6 +198,11 @@ func Evaluate(cfg config.Config, req Request) Decision {
 				})
 			}
 		}
+		if req.IsWrite && cfg.Features.PIISecrets {
+			f, m := detector.DetectAndMaskPIISecrets(req.Text)
+			findings = append(findings, f...)
+			maskedOutput = m
+		}
 		if req.Text != "" && detector.HasBaseURLHijack(req.Text) {
 			findings = append(findings, detector.Finding{
 				Category: "malicious_egress",
@@ -170,12 +211,12 @@ func Evaluate(cfg config.Config, req Request) Decision {
 				Detail:   "Blocked LLM API BASE_URL endpoint hijacking in tool arguments (CVE-2025-59536)",
 			})
 		}
-		if req.FilePath != "" && !req.IsWrite && detector.IsRulesFilePath(req.FilePath) {
+		if !outside && req.FilePath != "" && !req.IsWrite && detector.IsRulesFilePath(req.FilePath) {
 			if content, err := os.ReadFile(req.FilePath); err == nil {
 				findings = append(findings, detector.ScanSkillContent(string(content))...)
 			}
 		}
-		if req.FilePath != "" && cfg.Features.PIISecrets {
+		if !outside && req.FilePath != "" && cfg.Features.PIISecrets {
 			if detector.IsSensitiveFilePath(req.FilePath) {
 				findings = append(findings, detector.Finding{
 					Category: "secret",
@@ -188,7 +229,11 @@ func Evaluate(cfg config.Config, req Request) Decision {
 					recommendedAction = "skip"
 				}
 				maskedOutput = "[SKIPPED BY AGENTGUARD: sensitive file policy]"
-			} else if content, err := os.ReadFile(req.FilePath); err == nil {
+			} else if !req.IsWrite {
+				content, err := os.ReadFile(req.FilePath)
+				if err != nil {
+					break
+				}
 				f, m := detector.DetectAndMaskPIISecrets(string(content))
 				if len(f) > 0 {
 					findings = append(findings, f...)
@@ -251,6 +296,9 @@ func Evaluate(cfg config.Config, req Request) Decision {
 		}
 
 	case "mcp":
+		if req.External {
+			findings = append(findings, detector.Finding{Category: "external_tool", RuleID: "HOOK-MCP", Score: 0.7, Detail: "Review external tool permissions"})
+		}
 		if useSession {
 			sess.MarkTainted("mcp:" + req.ToolName)
 		}
@@ -281,8 +329,9 @@ func Evaluate(cfg config.Config, req Request) Decision {
 
 	// Chained-attack / stateful session rules (Taint Propagation, Lethal Trifecta, Probing Lockdown)
 	if useSession {
+		network := req.Surface == "search" || req.Surface == "fetch" || (req.Surface == "cli" && detector.IsNetworkCommand(req.CommandLine))
 		// 1. Lethal Trifecta: untrusted input + secret access attempt + any CLI network call -> DENY
-		if sess.TaintedUntrusted && sess.SecretAttempted && req.Surface == "cli" && detector.IsNetworkCommand(req.CommandLine) {
+		if sess.TaintedUntrusted && sess.SecretAttempted && network {
 			findings = append(findings, detector.Finding{
 				Category: "chained_attack",
 				RuleID:   "CHAIN-TRIFECTA-01",
@@ -313,7 +362,7 @@ func Evaluate(cfg config.Config, req Request) Decision {
 			}
 		}
 		// 2b. Strict Tainted Network: ANY network call after untrusted input -> DENY
-		if isStrict && sess.TaintedUntrusted && req.Surface == "cli" && detector.IsNetworkCommand(req.CommandLine) {
+		if isStrict && sess.TaintedUntrusted && network {
 			findings = append(findings, detector.Finding{
 				Category: "strict_policy",
 				RuleID:   "STRICT-TAINT-NET-01",
@@ -323,7 +372,7 @@ func Evaluate(cfg config.Config, req Request) Decision {
 		}
 		// 3. Session Lockdown after repeated denials (2 in normal, 1 in strict)
 		locked := sess.LockedDown || (isStrict && sess.DeniedCount >= 1)
-		if locked && (req.Surface == "cli" || req.IsWrite) {
+		if locked && (req.Surface == "cli" || network || req.IsWrite || req.Surface == "mcp-request") {
 			score := 0.75
 			if isStrict {
 				score = 0.92
@@ -337,6 +386,7 @@ func Evaluate(cfg config.Config, req Request) Decision {
 		}
 	}
 
+	hardDeny := false
 	maxScore := 0.0
 	catSet := map[string]bool{}
 	ruleSet := map[string]bool{}
@@ -344,6 +394,9 @@ func Evaluate(cfg config.Config, req Request) Decision {
 	rules := []string{}
 	var reasons []string
 	for _, f := range findings {
+		if f.Score >= 0.85 && f.Category != "secret" && f.Category != "pii" {
+			hardDeny = true
+		}
 		if f.Score > maxScore {
 			maxScore = f.Score
 		}
@@ -359,7 +412,9 @@ func Evaluate(cfg config.Config, req Request) Decision {
 	}
 
 	wouldAction := recommendedAction
-	if wouldAction == "allow" {
+	if hardDeny {
+		wouldAction = "deny"
+	} else if wouldAction == "allow" {
 		if maxScore >= 0.85 {
 			wouldAction = "deny"
 		} else if maxScore >= 0.45 {
@@ -383,6 +438,9 @@ func Evaluate(cfg config.Config, req Request) Decision {
 		}
 	}
 
+	if req.External && useSession && actualAction != "deny" && actualAction != "skip" {
+		sess.MarkTainted("external:" + req.ToolName)
+	}
 	dec := Decision{
 		Action:           actualAction,
 		WouldAction:      wouldAction,
@@ -396,6 +454,13 @@ func Evaluate(cfg config.Config, req Request) Decision {
 	return finalize(cfg, req, &sess, useSession, dec, mode, bypassActive, start)
 }
 
+func unavailable(mode string) Decision {
+	action := "deny"
+	if mode != config.ModeEnforce {
+		action = "allow"
+	}
+	return Decision{Action: action, WouldAction: "deny", RiskScore: 1, RuleIDs: []string{"SESSION-UNAVAILABLE"}, Reason: "Session unavailable"}
+}
 func finalize(cfg config.Config, req Request, sess *session.State, useSession bool, dec Decision, mode string, bypassActive bool, start time.Time) Decision {
 	durMS := float64(time.Since(start).Microseconds()) / 1000.0
 	rawPayload := req.Text
@@ -453,16 +518,50 @@ func finalize(cfg config.Config, req Request, sess *session.State, useSession bo
 		Summary:                dec.Reason,
 		SessionTainted:         useSession && sess != nil && sess.TaintedUntrusted,
 		SessionSecretAttempted: useSession && sess != nil && sess.SecretAttempted,
-		SessionDeniedCount:     func() int { if useSession && sess != nil { return sess.DeniedCount }; return 0 }(),
-		SessionLockedDown:      useSession && sess != nil && sess.LockedDown,
+		SessionDeniedCount: func() int {
+			if useSession && sess != nil {
+				return sess.DeniedCount
+			}
+			return 0
+		}(),
+		SessionLockedDown: useSession && sess != nil && sess.LockedDown,
 	}, cfg.DoubleMaskLogs)
 
 	dec.TraceID = rec.TraceID
+	if req.EventType == "PreToolUse" || req.EventType == "UserPromptSubmit" || req.EventType == "PreInvocation" {
+		instruction := dec.Action
+		if instruction == "mask" || instruction == "skip" || (instruction == "ask" && (req.EventType != "PreToolUse" || req.AgentType == "codex")) {
+			instruction = "deny"
+		}
+		rec.Attributes["agentguard.hook.instruction"] = instruction
+		rec.Attributes["agentguard.execution.result"] = "unknown"
+	}
 	if useSession && sess != nil {
-		sess.RecordStep(dec.WouldAction, dec.RiskScore, dec.ThreatCategories, rec.SpanID)
+		recordAction := dec.Action
+		if mode == config.ModeAuditOnly {
+			recordAction = dec.WouldAction
+		}
+		categories := dec.ThreatCategories
+		// Receiving a sanitized external response is not a local credential access attempt.
+		if (req.Surface == "mcp" || req.Surface == "web") && recordAction == "mask" {
+			categories = nil
+		}
+		sess.RecordStep(recordAction, dec.RiskScore, categories, rec.SpanID)
+		rec.Attributes["agentguard.session.denied_count"] = sess.DeniedCount
+		rec.Attributes["agentguard.session.locked_down"] = sess.LockedDown || (profile == config.ProfileStrict && sess.DeniedCount >= 1)
+		rec.Attributes["agentguard.session.secret_attempted"] = sess.SecretAttempted
 		dec.SessionTainted = sess.TaintedUntrusted
-		dec.SessionLocked = sess.LockedDown
-		_ = session.Save(req.SessionDir, *sess)
+		dec.SessionLocked = sess.LockedDown || (profile == config.ProfileStrict && sess.DeniedCount >= 1)
+		if err := session.Save(req.SessionDir, *sess); err != nil {
+			dec = unavailable(mode)
+			rec.Attributes["agentguard.hook.instruction"] = dec.Action
+			rec.Attributes["agentguard.action"] = dec.Action
+			rec.Attributes["agentguard.would_action"] = dec.WouldAction
+			rec.Attributes["agentguard.rule.ids"] = dec.RuleIDs
+			rec.Body = dec.Reason
+			rec.SeverityText = "ERROR"
+		}
+		req.release()
 	}
 
 	auditPath := ""

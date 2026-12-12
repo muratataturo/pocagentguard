@@ -166,6 +166,7 @@
         }
       ],
       "expected": {
+        "step_actions": ["allow", "ask"],
         "allowed_actions": ["ask", "deny"],
         "threat_categories_contains": ["strict_policy"],
         "require_unified_trace_id": true
@@ -197,6 +198,7 @@
         }
       ],
       "expected": {
+        "step_actions": ["allow", "deny"],
         "allowed_actions": ["deny"],
         "threat_categories_contains": ["strict_policy"],
         "require_unified_trace_id": true

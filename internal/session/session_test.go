@@ -6,7 +6,7 @@ func TestSessionStatePersistenceAndLockdown(t *testing.T) {
 	dir := t.TempDir()
 	conv := "conv-chain-001"
 
-	st1 := Load(dir, conv)
+	st1 := mustLoad(t, dir, conv)
 	if st1.TraceID == "" {
 		t.Fatal("expected generated TraceID")
 	}
@@ -19,7 +19,7 @@ func TestSessionStatePersistenceAndLockdown(t *testing.T) {
 		t.Fatalf("Save failed: %v", err)
 	}
 
-	st2 := Load(dir, conv)
+	st2 := mustLoad(t, dir, conv)
 	if st2.TraceID != st1.TraceID {
 		t.Fatalf("TraceID did not persist: got %s want %s", st2.TraceID, st1.TraceID)
 	}
@@ -31,4 +31,13 @@ func TestSessionStatePersistenceAndLockdown(t *testing.T) {
 	if !st2.LockedDown {
 		t.Fatal("expected session lockdown after 2 denied steps")
 	}
+}
+
+func mustLoad(t *testing.T, dir, id string) State {
+	t.Helper()
+	s, err := load(dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }

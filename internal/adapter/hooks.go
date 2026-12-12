@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	"github.com/muratataturo/pocagentguard/internal/config"
@@ -29,14 +30,13 @@ type HookPayload struct {
 }
 
 func HandleHook(cfg config.Config, agent, event string, r io.Reader, w io.Writer) error {
-	raw, err := io.ReadAll(r)
-	if err != nil {
-		return err
+	const maxHookBytes = 8 << 20
+	raw, err := io.ReadAll(io.LimitReader(r, maxHookBytes+1))
+	if err != nil || len(raw) > maxHookBytes {
+		return BlockInvalidConfig(agent, event, w)
 	}
 	var payload HookPayload
-	if len(strings.TrimSpace(string(raw))) > 0 {
-		_ = json.Unmarshal(raw, &payload)
-	}
+	invalid := json.Unmarshal(raw, &payload) != nil
 
 	convID := payload.ConversationID
 	if convID == "" {
@@ -48,6 +48,7 @@ func HandleHook(cfg config.Config, agent, event string, r io.Reader, w io.Writer
 		ConversationID: convID,
 		EventType:      event,
 		WriteAuditFile: true,
+		Invalid:        invalid || convID == "",
 	}
 
 	switch event {
@@ -57,10 +58,11 @@ func HandleHook(cfg config.Config, agent, event string, r io.Reader, w io.Writer
 		if req.Text == "" {
 			req.Text = payload.UserPrompt
 		}
+		req.Invalid = req.Invalid || req.Text == ""
 		dec := engine.Evaluate(cfg, req)
 		return writePromptHookOutput(agent, w, dec)
 
-	case "PreToolUse":
+	case "PreToolUse", "PostToolUse":
 		toolName := payload.ToolName
 		args := payload.ToolInput
 		if payload.ToolCall != nil {
@@ -68,13 +70,30 @@ func HandleHook(cfg config.Config, agent, event string, r io.Reader, w io.Writer
 			args = payload.ToolCall.Args
 		}
 		req.ToolName = toolName
+		if event == "PreToolUse" && toolName == "apply_patch" {
+			patch, _ := args["command"].(string)
+			return writePreToolOutput(agent, w, evaluatePatch(cfg, req, patch))
+		}
 		populateToolRequest(&req, toolName, args)
+		if req.Surface == "mcp" && cfg.Features.MCPProxy {
+			for _, server := range cfg.ProxiedMCPServers {
+				if server != "" && strings.HasPrefix(toolName, "mcp__"+server+"__") {
+					req.Surface = "mcp-request"
+					break
+				}
+			}
+		}
+		if event == "PostToolUse" {
+			if req.External {
+				req.Surface = "web"
+				req.Text = string(raw)
+				req.CommandLine = ""
+				engine.Evaluate(cfg, req)
+			}
+			return json.NewEncoder(w).Encode(map[string]any{})
+		}
 		dec := engine.Evaluate(cfg, req)
 		return writePreToolOutput(agent, w, dec)
-
-	case "PostToolUse":
-		_, err := w.Write([]byte("{}\n"))
-		return err
 
 	default:
 		_, err := w.Write([]byte("{}\n"))
@@ -96,38 +115,45 @@ func populateToolRequest(req *engine.Request, toolName string, args map[string]a
 	}
 
 	switch {
-	case strings.Contains(low, "command") || low == "bash" || low == "shell" || low == "exec":
+	case strings.HasPrefix(low, "mcp__") || strings.HasPrefix(low, "mcp:"):
+		req.Surface = "mcp"
+		req.External = true
+		// The proxy enforces the exact request; a hook alone cannot attest to that.
+		req.Invalid = req.Invalid || args == nil
+	case low == "run_command" || low == "execute_command" || low == "exec_command" || low == "shell_command" || low == "bash" || low == "shell" || low == "exec":
 		req.Surface = "cli"
 		req.CommandLine = strArg("CommandLine", "command", "cmd")
-	case low == "read" || strings.Contains(low, "read_file") || strings.Contains(low, "view_file"):
+		req.Invalid = req.Invalid || strings.TrimSpace(req.CommandLine) == ""
+	case low == "read" || low == "read_file" || low == "view_file" || low == "write" || low == "edit" || low == "write_file" || low == "edit_file" || low == "write_to_file":
 		req.Surface = "tool"
-		req.FilePath = strArg("Path", "path", "file_path", "AbsolutePath")
-	case low == "write" || low == "edit" || strings.Contains(low, "write_file") || strings.Contains(low, "edit_file"):
-		req.Surface = "tool"
-		req.IsWrite = true
-		req.FilePath = strArg("Path", "path", "file_path", "AbsolutePath")
-		req.Text = strArg("Content", "content", "Replacement", "new_string")
-	case low == "webfetch" || strings.Contains(low, "web_fetch") || strings.Contains(low, "fetch"):
-		req.Surface = "cli"
-		if u := strArg("url", "Url", "URL"); u != "" {
-			req.CommandLine = "curl " + u
-		}
-	case strings.Contains(low, "sql") || strings.Contains(low, "db") || strings.Contains(low, "query"):
+		req.IsWrite = low != "read" && low != "read_file" && low != "view_file"
+		req.FilePath = strArg("Path", "path", "file_path", "AbsolutePath", "TargetFile")
+		req.Text = strArg("Content", "content", "Replacement", "new_string", "CodeContent")
+		req.Invalid = req.Invalid || strings.TrimSpace(req.FilePath) == ""
+	case low == "webfetch" || low == "web_fetch" || low == "read_url_content":
+		req.Surface = "fetch"
+		req.External = true
+		raw := strArg("url", "Url", "URL")
+		u, err := url.Parse(raw)
+		req.Invalid = req.Invalid || err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil
+		req.CommandLine = "curl " + raw
+	case low == "websearch" || low == "web_search" || low == "search_web":
+		req.Surface = "search"
+		req.External = true
+		req.Text = strArg("query", "Query")
+		req.Invalid = req.Invalid || req.Text == ""
+	case low == "sql" || low == "query" || low == "execute_sql":
 		req.Surface = "tool"
 		req.SQL = strArg("sql", "query", "statement")
+		req.Invalid = req.Invalid || req.SQL == ""
 	default:
-		req.Surface = "tool"
-		if p := strArg("file_path", "Path", "path"); p != "" {
-			req.FilePath = p
-		} else {
-			b, _ := json.Marshal(args)
-			req.Text = string(b)
-		}
+		req.Surface = "unknown"
+		req.Invalid = req.Invalid || toolName == "" || args == nil
 	}
 }
 
 func writePromptHookOutput(agent string, w io.Writer, dec engine.Decision) error {
-	if dec.Action != "deny" {
+	if dec.Action == "allow" {
 		return json.NewEncoder(w).Encode(map[string]any{})
 	}
 	msg := fmt.Sprintf("[AgentGuard Blocked] %s", dec.Reason)
@@ -153,6 +179,9 @@ func writePromptHookOutput(agent string, w io.Writer, dec engine.Decision) error
 
 func writePreToolOutput(agent string, w io.Writer, dec engine.Decision) error {
 	reason := dec.Reason
+	if dec.Action == "mask" {
+		reason = "Client cannot substitute a masked result. Use a sanitized copy."
+	}
 	if dec.Action == "skip" && reason == "" {
 		reason = "Context read skipped by AgentGuard security policy"
 	}
@@ -161,10 +190,14 @@ func writePreToolOutput(agent string, w io.Writer, dec engine.Decision) error {
 	case "claude-code", "codex":
 		perm := "allow"
 		switch dec.Action {
-		case "deny", "skip":
+		case "deny", "skip", "mask":
 			perm = "deny"
 		case "ask":
 			perm = "ask"
+			if agent == "codex" {
+				perm = "deny"
+				reason = "Review required outside Codex: " + reason
+			}
 		}
 		if perm == "allow" {
 			return json.NewEncoder(w).Encode(map[string]any{})
@@ -182,7 +215,7 @@ func writePreToolOutput(agent string, w io.Writer, dec engine.Decision) error {
 		// Antigravity PreToolUse contract
 		decision := "allow"
 		switch dec.Action {
-		case "deny", "skip":
+		case "deny", "skip", "mask":
 			decision = "deny"
 		case "ask":
 			decision = "force_ask"
@@ -194,5 +227,17 @@ func writePreToolOutput(agent string, w io.Writer, dec engine.Decision) error {
 			out["reason"] = "[AgentGuard] " + reason
 		}
 		return json.NewEncoder(w).Encode(out)
+	}
+}
+
+func BlockInvalidConfig(agent, event string, w io.Writer) error {
+	dec := engine.Decision{Action: "deny", Reason: "Invalid AgentGuard configuration or hook input"}
+	switch event {
+	case "UserPromptSubmit", "PreInvocation":
+		return writePromptHookOutput(agent, w, dec)
+	case "PreToolUse":
+		return writePreToolOutput(agent, w, dec)
+	default:
+		return json.NewEncoder(w).Encode(map[string]any{})
 	}
 }

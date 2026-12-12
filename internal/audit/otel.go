@@ -60,15 +60,12 @@ func randomHex(nBytes int) string {
 
 func BuildRecord(in EventInput, doubleMask bool) OTelAuditRecord {
 	payloadHash := sha256.Sum256([]byte(in.RawPayload))
-	snippet := in.RawPayload
 	summary := in.Summary
 	if doubleMask {
-		_, snippet = detector.DetectAndMaskPIISecrets(snippet)
+
 		_, summary = detector.DetectAndMaskPIISecrets(summary)
 	}
-	if len(snippet) > 256 {
-		snippet = snippet[:256] + "..."
-	}
+	_, in.BypassReason = detector.DetectAndMaskPIISecrets(in.BypassReason)
 	if strings.TrimSpace(summary) == "" {
 		toolPart := in.ToolName
 		if toolPart == "" {
@@ -98,32 +95,31 @@ func BuildRecord(in EventInput, doubleMask bool) OTelAuditRecord {
 		SeverityText:      severity,
 		Resource: map[string]any{
 			"service.name":          "agentguard",
-			"service.version":       "0.5.0",
+			"service.version":       "0.8.0",
 			"host.name":             host,
 			"agentguard.agent.type": in.AgentType,
 		},
 		Attributes: map[string]any{
-			"gen_ai.conversation.id":              in.ConversationID,
-			"agentguard.agent.type":               in.AgentType,
-			"agentguard.event.type":               in.EventType,
-			"agentguard.surface":                  in.Surface,
-			"agentguard.tool.name":                in.ToolName,
-			"agentguard.mode":                     in.Mode,
-			"agentguard.profile":                  in.Profile,
-			"agentguard.action":                   in.Action,
-			"agentguard.would_action":             in.WouldAction,
-			"agentguard.risk.score":               in.RiskScore,
-			"agentguard.threat.categories":        in.ThreatCategories,
-			"agentguard.rule.ids":                 in.RuleIDs,
-			"agentguard.bypass.active":            in.BypassActive,
-			"agentguard.bypass.reason":            in.BypassReason,
-			"agentguard.eval.duration_ms":         in.DurationMS,
-			"agentguard.payload.sha256":           hex.EncodeToString(payloadHash[:]),
-			"agentguard.payload.snippet":          snippet,
+			"gen_ai.conversation.id":               in.ConversationID,
+			"agentguard.agent.type":                in.AgentType,
+			"agentguard.event.type":                in.EventType,
+			"agentguard.surface":                   in.Surface,
+			"agentguard.tool.name":                 in.ToolName,
+			"agentguard.mode":                      in.Mode,
+			"agentguard.profile":                   in.Profile,
+			"agentguard.action":                    in.Action,
+			"agentguard.would_action":              in.WouldAction,
+			"agentguard.risk.score":                in.RiskScore,
+			"agentguard.threat.categories":         in.ThreatCategories,
+			"agentguard.rule.ids":                  in.RuleIDs,
+			"agentguard.bypass.active":             in.BypassActive,
+			"agentguard.bypass.reason":             in.BypassReason,
+			"agentguard.eval.duration_ms":          in.DurationMS,
+			"agentguard.payload.sha256":            hex.EncodeToString(payloadHash[:]),
 			"agentguard.session.tainted_untrusted": in.SessionTainted,
-			"agentguard.session.secret_attempted": in.SessionSecretAttempted,
-			"agentguard.session.denied_count":     in.SessionDeniedCount,
-			"agentguard.session.locked_down":      in.SessionLockedDown,
+			"agentguard.session.secret_attempted":  in.SessionSecretAttempted,
+			"agentguard.session.denied_count":      in.SessionDeniedCount,
+			"agentguard.session.locked_down":       in.SessionLockedDown,
 		},
 		Body: summary,
 	}

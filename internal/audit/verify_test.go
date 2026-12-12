@@ -188,7 +188,7 @@ func TestVerifyAuditFile_TaintedSecretLeak(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "tainted.jsonl")
 
-	// Deliberately disable double-masking so a synthetic secret leaks into the audit log.
+	// Inject a legacy raw snippet to exercise the verifier independently of the writer.
 	taintedRec := BuildRecord(EventInput{
 		AgentType:        "antigravity",
 		ConversationID:   "conv-tainted-1",
@@ -206,6 +206,7 @@ func TestVerifyAuditFile_TaintedSecretLeak(t *testing.T) {
 		Summary:          "Leaked token in audit",
 	}, false)
 
+	taintedRec.Attributes["agentguard.payload.snippet"] = syntheticGitHubToken()
 	if _, err := AppendJSONL(logPath, taintedRec); err != nil {
 		t.Fatalf("AppendJSONL failed: %v", err)
 	}
