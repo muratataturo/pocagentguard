@@ -2,6 +2,14 @@
 
 All notable changes to AgentGuard will be documented in this file.
 
+## [v0.9.0] - 2026-12-12
+
+### Added
+- Opt-in live development benchmark for Claude Code, Codex CLI and pi with three synthetic Go tasks and off, normal and strict policies.
+- Shared scoped tools, Docker-isolated tests, independent grading and optional terminal review of AgentGuard ASK decisions.
+- Per-trial JSON, Markdown and CSV summaries of task completion, safe autonomous completion, synthetic protected reads, review requests, human responses and latency.
+- Offline harness checks in local CI and a separate benchmark archive in GitHub Releases. See [reproduction instructions](docs/07-agent-benchmark.md) and [pilot results](docs/08-agent-benchmark-results.md).
+
 ## [v0.8.0] - 2026-12-12
 
 ### Changed

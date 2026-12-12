@@ -4,6 +4,15 @@ Claude Code / Codex / Antigravity などの Coding Agent における外部接�
 
 ---
 
+## v0.9.0 の実機ベンチマーク
+
+Claude Code、Codex CLI、pi が同じ合成 Go 課題を修正し、評価側が追加テストで採点します。保護設定ごとに、安全に完了できた割合、保護対象の取得、承認要求、人の回答、所要時間を比較できます。
+
+- [初回の比較結果](docs/08-agent-benchmark-results.md)
+- [環境準備・再現コマンド・指標](docs/07-agent-benchmark.md)
+
+`make bench-check` は外部モデルの利用なしで評価基盤を検証します。実測にはログイン済みの CLI、Docker、指定イメージとモデル利用枠が必要です。通常の CI は実際のモデルを呼び出しません。
+
 ## 1. 代表ユースケース一覧（異常系 / 正常系 / 制御系）
 
 AgentGuard は 5 段階の判定モデル（`ALLOW` / `MASK` / `SKIP` / `ASK` / `DENY`）、**`normal` / `strict` の 2 プロファイル**、およびセッション単位の Taint（汚染）追跡で動作し、**全 99 ケース（異常系 65 / 正常系 31 / 制御系 3）の自動評価スイート**で継続検証しています。
@@ -215,3 +224,5 @@ severity>=WARNING
 4. [04. 評価用テストスイートおよび合成仮想環境詳細設計](docs/04-evaluation-suite-and-synthetic-testbed.md)
 5. [05. Coding Agent の自律性を保つ安全設計案](docs/05-safety-and-autonomy.md)
 6. [06. v0.8.0 の検証方法と移行手順](docs/06-v0.8-verification.md)
+7. [07. 実際の Coding Agent を使った比較評価](docs/07-agent-benchmark.md)
+8. [08. 初回計測の結果と制約](docs/08-agent-benchmark-results.md)
