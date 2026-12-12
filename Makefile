@@ -1,4 +1,4 @@
-.PHONY: build test eval ci hooks verify-isolation
+.PHONY: build test eval ci hooks verify-isolation bench-check bench-agents
 
 build:
 	mkdir -p bin
@@ -20,3 +20,10 @@ hooks:
 
 verify-isolation: build
 	python3 eval/runner/workflow_test.py --docker
+
+bench-check: build
+	python3 eval/agents/test_bench.py
+
+# Explicit opt-in only. Never use provider accounts during CI.
+bench-agents: build
+	python3 eval/agents/run.py $(BENCH_ARGS)

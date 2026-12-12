@@ -95,7 +95,7 @@ func BuildRecord(in EventInput, doubleMask bool) OTelAuditRecord {
 		SeverityText:      severity,
 		Resource: map[string]any{
 			"service.name":          "agentguard",
-			"service.version":       "0.8.0",
+			"service.version":       "0.9.0",
 			"host.name":             host,
 			"agentguard.agent.type": in.AgentType,
 		},

@@ -34,6 +34,10 @@ jobs:
             tar -czf "dist/agentguard_${VERSION}_${GOOS}_${GOARCH}.tar.gz" -C "$OUT" agentguard
             rm -rf "$OUT"
           done
+          # Ship the Python runner and pi extension separately from platform-specific binaries.
+          git archive --format=tar.gz --prefix="agentguard_bench_${VERSION}/" \
+            -o "dist/agentguard_bench_${VERSION}.tar.gz" HEAD \
+            eval/agents docs/06-v0.8-verification.md docs/07-agent-benchmark.md docs/08-agent-benchmark-results.md LICENSE
           (cd dist && sha256sum *.tar.gz > checksums.txt)
 
       - name: Create GitHub Release
