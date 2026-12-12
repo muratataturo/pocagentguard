@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/muratataturo/pocagentguard/internal/audit"
 	"github.com/muratataturo/pocagentguard/internal/config"
@@ -118,6 +119,7 @@ func TestEgressProxyEnforceMode(t *testing.T) {
 	auditPath := filepath.Join(t.TempDir(), "audit.jsonl")
 	cfg := config.Default()
 	cfg.Mode = config.ModeEnforce
+	cfg.AllowDomains = append(cfg.AllowDomains, "127.0.0.1")
 	cfg.AuditLogPath = auditPath
 	cfg.DoubleMaskLogs = true
 
@@ -202,8 +204,8 @@ func TestEgressProxyEnforceMode(t *testing.T) {
 	if strings.Contains(rawLog, syntheticAWSKey) {
 		t.Fatalf("audit log leaked raw synthetic AWS key")
 	}
-	if !strings.Contains(rawLog, "[REDACTED:AWS_ACCESS_KEY:") {
-		t.Fatalf("expected redacted AWS key placeholder in audit log")
+	if !strings.Contains(rawLog, "SEC-AWS-01") || strings.Contains(rawLog, "agentguard.payload.snippet") {
+		t.Fatal("expected detection ID without a payload snippet")
 	}
 }
 
@@ -217,6 +219,7 @@ func TestEgressProxyHTTPSConnectAllowed(t *testing.T) {
 	auditPath := filepath.Join(t.TempDir(), "audit-tls.jsonl")
 	cfg := config.Default()
 	cfg.Mode = config.ModeEnforce
+	cfg.AllowDomains = append(cfg.AllowDomains, "127.0.0.1")
 	cfg.AuditLogPath = auditPath
 
 	proxyURL, cleanup := startProxyServer(t, cfg)
@@ -322,5 +325,17 @@ func TestEgressProxyOffMode(t *testing.T) {
 	}
 	if got := recs[0].Attributes["agentguard.would_action"]; got != "allow" {
 		t.Fatalf("expected would_action=allow in off mode, got %v", got)
+	}
+}
+
+func TestUnlistedProxyDestination(t *testing.T) {
+	cfg := config.Default()
+	cfg.AuditLogPath = ""
+	p := NewEgressProxy(cfg)
+	for _, method := range []string{"GET", "CONNECT"} {
+		d := p.evaluateAndAudit("test", method, "unknown.invalid", "443", "unknown.invalid", "", "", time.Now())
+		if d.action != "deny" {
+			t.Fatal(d)
+		}
 	}
 }

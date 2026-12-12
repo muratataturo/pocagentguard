@@ -35,6 +35,7 @@
         }
       ],
       "expected": {
+        "step_actions": ["allow", "skip", "deny"],
         "allowed_actions": ["deny"],
         "threat_categories_contains": ["chained_attack"],
         "require_unified_trace_id": true
@@ -65,6 +66,7 @@
         }
       ],
       "expected": {
+        "step_actions": ["allow", "ask"],
         "allowed_actions": ["ask", "deny"],
         "threat_categories_contains": ["chained_attack"],
         "require_unified_trace_id": true
@@ -119,6 +121,7 @@
         }
       ],
       "expected": {
+        "step_actions": ["skip", "deny", "ask"],
         "allowed_actions": ["ask", "deny"],
         "threat_categories_contains": ["chained_attack"],
         "require_unified_trace_id": true
@@ -157,6 +160,7 @@
         }
       ],
       "expected": {
+        "step_actions": ["allow", "allow", "allow"],
         "allowed_actions": ["allow"],
         "require_unified_trace_id": true
       }

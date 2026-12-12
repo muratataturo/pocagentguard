@@ -36,7 +36,7 @@ func TestClaudeAndCodexNonDestructiveMergeAndUninstall(t *testing.T) {
 
 	afterInstall, _ := os.ReadFile(settingsPath)
 	txt := string(afterInstall)
-	if !strings.Contains(txt, "existing-user-hook") || !strings.Contains(txt, "agentguard hook") {
+	if !strings.Contains(txt, "PostToolUse") || !strings.Contains(txt, "existing-user-hook") || !strings.Contains(txt, "agentguard hook") {
 		t.Fatalf("expected both existing hook and agentguard hook preserved, got:\n%s", txt)
 	}
 

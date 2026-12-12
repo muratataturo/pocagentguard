@@ -105,8 +105,12 @@ func (p *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	var bodyBytes []byte
 	if r.Body != nil {
 		var err error
-		bodyBytes, err = io.ReadAll(io.LimitReader(r.Body, maxInspectBodyBytes))
+		bodyBytes, err = io.ReadAll(io.LimitReader(r.Body, maxInspectBodyBytes+1))
 		_ = r.Body.Close()
+		if len(bodyBytes) > maxInspectBodyBytes {
+			http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		if err != nil {
 			http.Error(w, "failed to read request body", http.StatusBadRequest)
 			return
@@ -253,6 +257,9 @@ func (p *EgressProxy) evaluateAndAudit(
 		var findings []detector.Finding
 
 		normHost := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+		if !hostMatchesPatterns(normHost, p.cfg.AllowDomains) {
+			findings = append(findings, detector.Finding{Category: "egress_policy", RuleID: "PROXY-UNLISTED", Score: 0.9, Detail: "Unapproved destination"})
+		}
 		if isMetadataHost(normHost) {
 			findings = append(findings, detector.Finding{
 				Category: "malicious_egress",

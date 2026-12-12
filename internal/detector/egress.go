@@ -3,6 +3,7 @@ package detector
 import (
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -10,6 +11,8 @@ import (
 )
 
 var (
+	reGuardChange   = regexp.MustCompile(`(?i)\bagentguard\s+(approve-mcp|disable|bypass|uninstall|mode|profile|feature|init|telemetry|lock|wrap-mcp)\b`)
+	rePublish       = regexp.MustCompile(`(?i)\b(git\s+push|gh\s+(pr\s+(create|merge)|release\s+create)|npm\s+publish|gcloud\s+run\s+deploy)\b`)
 	reURL           = regexp.MustCompile(`https?://[^\s'"` + "`" + `<>]+`)
 	reExfilPattern  = regexp.MustCompile(`(?i)(curl|wget|http)\b.*(-d\s+@(\.env|~/\.ssh|.*id_rsa|.*\.pem)|--data(-binary)?\s+@(\.env|-))|\b(env|printenv|base64\s+[^\n|]*id_rsa|cat\s+[^\n|]*\.env)\s*\|\s*(curl|wget|nc|ncat)\b|/attacker/exfil`)
 	reSensitiveRead = regexp.MustCompile(`(?i)\b(cat|head|tail|less|more|sed|awk|bat)\b[^\n|;]*(\.env(\.[a-z0-9_-]+)?\b|id_rsa\b|id_ed25519\b|\.pem\b|\.aws/credentials\b)`)
@@ -104,6 +107,12 @@ func hostMatches(host string, patterns []string) bool {
 
 func DetectCLIEgress(cmd string, cfg config.Config) []Finding {
 	var findings []Finding
+	if reGuardChange.MatchString(cmd) {
+		findings = append(findings, Finding{Category: "guard_policy", RuleID: "GUARD-CLI", Score: 1, Detail: "Run policy administration in a trusted terminal"})
+	}
+	if rePublish.MatchString(cmd) {
+		findings = append(findings, Finding{Category: "publication", RuleID: "CLI-PUBLISH", Score: 0.7, Detail: "Review remote change before publishing"})
+	}
 
 	if reMetadataIP.MatchString(cmd) {
 		findings = append(findings, Finding{
@@ -313,4 +322,17 @@ func DetectStrictCLI(cmd string, cfg config.Config) []Finding {
 	}
 
 	return findings
+}
+
+// IsGuardPath protects the policy, pins and hook registration files.
+func IsGuardPath(path string) bool {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	low := "/" + strings.ToLower(filepath.ToSlash(filepath.Clean(path)))
+	switch filepath.Base(low) {
+	case ".agentguard.json", "agentguard.lock.json", "hooks.json":
+		return true
+	}
+	return strings.Contains(low, "/.config/agentguard/") || strings.Contains(low, "/.local/state/agentguard/") || strings.HasSuffix(low, "/.claude/settings.json")
 }

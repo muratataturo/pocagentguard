@@ -142,8 +142,13 @@ func installAntigravityPlugin(t AgentTarget, binPath string) error {
 	return os.WriteFile(filepath.Join(t.PluginPath, "rules", "AGENTS.md"), []byte(rules), 0o644)
 }
 
+func postHooks(agent, bin string) []map[string]any {
+	return []map[string]any{{"hooks": []map[string]any{{"type": "command", "command": fmt.Sprintf("%s hook --agent %s --event PostToolUse", bin, agent), "timeout": 10}}}}
+}
+
 func buildStandardHooksMap(agent, binPath string) map[string]any {
 	return map[string]any{
+		"PostToolUse": postHooks(agent, binPath),
 		"UserPromptSubmit": []map[string]any{
 			{
 				"hooks": []map[string]any{
@@ -253,6 +258,7 @@ func installCodexHooks(t AgentTarget, binPath string) error {
 		_ = json.Unmarshal(raw, &payload)
 	}
 	codexAdditions := map[string]any{
+		"PostToolUse": postHooks("codex", binPath),
 		"UserPromptSubmit": []map[string]any{
 			{
 				"hooks": []map[string]any{

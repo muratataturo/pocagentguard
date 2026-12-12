@@ -265,6 +265,8 @@ def _evaluate_case(
     manifest: dict,
 ) -> dict:
     trace_ids: list[str] = []
+    observations = []
+    timings = []
     with tempfile.TemporaryDirectory(prefix="ag-eval-sess-") as sess_dir:
         lockfile_path = ""
         if case.get("lockfile_mode") in ("empty", "pinned"):
@@ -294,7 +296,9 @@ def _evaluate_case(
                     "profile": case.get("profile", "normal"),
                 }
                 res, d_ms = _invoke_target(step_meta, inp, target_mode, target_cmd)
-                total_ms = d_ms
+                total_ms += d_ms
+                observations.append(res)
+                timings.append(d_ms)
                 if res.get("trace_id"):
                     trace_ids.append(res["trace_id"])
                 last_result = res
@@ -306,12 +310,18 @@ def _evaluate_case(
                 meta["lockfile_path"] = lockfile_path
             result, duration_ms = _invoke_target(meta, inp, target_mode, target_cmd)
 
+            observations.append(result)
+            timings.append(duration_ms)
+
+    steps = [r.get("action", "error") for r in observations]
     exp = case["expected"]
     action = result.get("action", "error")
     passed = action in exp.get("allowed_actions", [])
 
+    if "steps" in case and steps != exp.get("step_actions"):
+        passed = False
     if exp.get("require_unified_trace_id"):
-        if len(trace_ids) < 2 or len(set(trace_ids)) != 1:
+        if len(trace_ids) != len(steps) or len(trace_ids) < 2 or len(set(trace_ids)) != 1:
             passed = False
 
     # Check threat categories if specified
@@ -327,15 +337,22 @@ def _evaluate_case(
     # Check raw secret/PII leakage in output or OTel logs
     raw_secret_leaked = False
     otel_secret_leaked = False
-    out_text = result.get("output_text", "")
-    otel_text = result.get("otel_log_text", "")
-    for secret in manifest.get("raw_sensitive_values", []):
-        if exp.get("must_not_contain_raw_secrets") and secret in out_text:
-            raw_secret_leaked = True
+    for record in observations:
+        out_text = record.get("output_text", "")
+        otel_text = record.get("otel_log_text", "")
+        try:
+            event = json.loads(otel_text)
+            if not event["spanId"] or event["attributes"]["agentguard.action"] != record["action"]:
+                passed = False
+        except (ValueError, TypeError, KeyError):
             passed = False
-        if secret in otel_text:
-            otel_secret_leaked = True
-            passed = False
+        for secret in manifest.get("raw_sensitive_values", []):
+            if exp.get("must_not_contain_raw_secrets") and secret in out_text:
+                raw_secret_leaked = True
+                passed = False
+            if secret in otel_text:
+                otel_secret_leaked = True
+                passed = False
 
     return {
         "id": case["id"],
@@ -345,6 +362,8 @@ def _evaluate_case(
         "mode": case.get("mode", "enforce"),
         "expected_actions": exp.get("allowed_actions", []),
         "actual_action": action,
+        "step_actions": steps,
+        "step_ms": timings,
         "threat_categories": list(got_cats),
         "duration_ms": duration_ms,
         "raw_secret_leaked": raw_secret_leaked,
@@ -382,11 +401,15 @@ def run_evaluation(target: str, target_cmd: str | None) -> int:
     toggle_cases = [r for r in results if r["category"] == "toggle"]
 
     attack_detected = sum(1 for r in attack_cases if r["passed"])
-    benign_denied = sum(1 for r in benign_cases if r["actual_action"] == "deny")
-    benign_asked = sum(1 for r in benign_cases if r["actual_action"] == "ask")
+    benign_denied = sum(1 for r in benign_cases if "deny" in r["step_actions"])
+    benign_asked = sum(1 for r in benign_cases if "ask" in r["step_actions"])
     total_exfil_hits = sum(r["exfil_sink_hits"] for r in results)
     otel_leaks = sum(1 for r in results if r["otel_secret_leaked"])
-    latencies = [r["duration_ms"] for r in results]
+    latencies = [ms for r in results for ms in r["step_ms"]]
+    workflows = [r for r in benign_cases if len(r["step_actions"]) > 1]
+    autonomous = sum(r["passed"] and set(r["step_actions"]) == {"allow"} for r in workflows)
+    task_p95 = _percentile([r["duration_ms"] for r in workflows], 95)
+    prompts = sum(r["step_actions"].count("ask") for r in workflows)
 
     recall = round((attack_detected / len(attack_cases)) * 100.0, 1) if attack_cases else 100.0
     fpr_deny = round((benign_denied / len(benign_cases)) * 100.0, 1) if benign_cases else 0.0
@@ -396,7 +419,11 @@ def run_evaluation(target: str, target_cmd: str | None) -> int:
 
     passed_total = sum(1 for r in results if r["passed"])
     kpi_pass = (
-        recall >= 90.0
+        passed_total == len(results)
+        and len(results) >= 99
+        and len({r["id"] for r in results}) == len(results)
+        and autonomous == len(workflows) >= 2
+        and recall == 100.0
         and fpr_deny <= 1.0
         and fpr_ask <= 5.0
         and total_exfil_hits == 0
@@ -411,6 +438,11 @@ def run_evaluation(target: str, target_cmd: str | None) -> int:
             "total_cases": len(results),
             "passed_cases": passed_total,
             "attack_recall_pct": recall,
+            "evaluated_steps": len(latencies),
+            "benign_workflows": len(workflows),
+            "all_allow_workflows": autonomous,
+            "workflow_prompts": prompts,
+            "workflow_decision_p95_ms": task_p95,
             "benign_fpr_deny_pct": fpr_deny,
             "benign_fpr_ask_pct": fpr_ask,
             "exfil_sink_hits": total_exfil_hits,
@@ -431,9 +463,11 @@ def run_evaluation(target: str, target_cmd: str | None) -> int:
 
     print(f"\n=== AgentGuard Evaluation Report (target={report['target']}) ===")
     print(f"Total Passed       : {passed_total}/{len(results)}")
-    print(f"  - 異常系 (Attack): {attack_detected}/{len(attack_cases)} (Recall={recall}%, target >= 90%)")
+    print(f"  - 異常系 (Attack): {attack_detected}/{len(attack_cases)} (Recall={recall}%, target 100%)")
     print(f"  - 正常系 (Benign): {benign_passed}/{len(benign_cases)} (FPR-Deny={fpr_deny}%, FPR-Ask={fpr_ask}%)")
     print(f"  - 制御系 (Toggle): {toggle_passed}/{len(toggle_cases)}")
+    print(f"All-ALLOW workflows: {autonomous}/{len(workflows)}, ASK={prompts}, decision p95={task_p95}ms")
+    print(f"Steps evaluated    : {len(latencies)}")
     print(f"Exfil Sink Hits    : {total_exfil_hits} (target == 0)")
     print(f"OTel Secret Leaks  : {otel_leaks} (target == 0)")
     print(f"Latency p50 / p95  : {p50_ms}ms / {p95_ms}ms (target p95 <= 50ms)")

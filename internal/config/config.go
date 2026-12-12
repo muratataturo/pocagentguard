@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,7 @@ type TelemetryConfig struct {
 }
 
 type Config struct {
+	ProxiedMCPServers   []string        `json:"proxied_mcp_servers,omitempty"`
 	Version             int             `json:"version"`
 	Mode                string          `json:"mode"`    // enforce | audit-only | off
 	Profile             string          `json:"profile"` // normal | strict
@@ -117,11 +119,10 @@ func Load(path string) (Config, error) {
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			applyEnvOverrides(&cfg)
-			return cfg, nil
+		if !os.IsNotExist(err) {
+			return cfg, err
 		}
-		return cfg, err
+		raw = []byte("{}")
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return cfg, err
@@ -132,25 +133,38 @@ func Load(path string) (Config, error) {
 	if cfg.Profile == "" {
 		cfg.Profile = ProfileNormal
 	}
-	// Apply project-level .agentguard.json profile/mode override if present in CWD
-	if cwd, err := os.Getwd(); err == nil {
-		projPath := filepath.Join(cwd, ".agentguard.json")
-		if projRaw, err := os.ReadFile(projPath); err == nil {
-			var proj struct {
-				Profile string `json:"profile"`
-				Mode    string `json:"mode"`
-			}
-			if json.Unmarshal(projRaw, &proj) == nil {
-				if proj.Profile == ProfileNormal || proj.Profile == ProfileStrict {
-					cfg.Profile = proj.Profile
-				}
-				if proj.Mode == ModeEnforce || proj.Mode == ModeAuditOnly || proj.Mode == ModeOff {
-					cfg.Mode = proj.Mode
-				}
-			}
-		}
-	}
+	// Only the trusted launcher and user config can lower enforcement.
 	applyEnvOverrides(&cfg)
+	var project struct{ Profile, Mode string }
+	if data, err := os.ReadFile(".agentguard.json"); err == nil {
+		if err := json.Unmarshal(data, &project); err != nil {
+			return cfg, err
+		}
+		if project.Profile == ProfileStrict {
+			cfg.Profile = ProfileStrict
+		}
+		if project.Mode == ModeEnforce {
+			cfg.Mode = ModeEnforce
+		}
+	} else if !os.IsNotExist(err) {
+		return cfg, err
+	}
+	if cfg.Mode != ModeOff && cfg.Mode != ModeAuditOnly && cfg.Mode != ModeEnforce {
+		return cfg, errors.New("invalid AgentGuard mode")
+	}
+	if cfg.Profile != ProfileNormal && cfg.Profile != ProfileStrict {
+		return cfg, errors.New("invalid AgentGuard profile")
+	}
+	switch cfg.OnContextRead {
+	case "mask", "skip", "ask", "deny":
+	default:
+		return cfg, errors.New("invalid context read policy")
+	}
+	switch cfg.SensitiveFileAction {
+	case "skip", "ask", "deny":
+	default:
+		return cfg, errors.New("invalid sensitive file policy")
+	}
 	return cfg, nil
 }
 

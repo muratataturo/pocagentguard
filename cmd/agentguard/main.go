@@ -14,9 +14,10 @@ import (
 	"github.com/muratataturo/pocagentguard/internal/config"
 	"github.com/muratataturo/pocagentguard/internal/engine"
 	"github.com/muratataturo/pocagentguard/internal/installer"
+	"github.com/muratataturo/pocagentguard/internal/isolate"
 )
 
-var version = "v0.1.0-dev"
+var version = "v0.8.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -27,7 +28,7 @@ func main() {
 	cmd := os.Args[1]
 	args := os.Args[2:]
 	cfg, err := config.Load("")
-	if err != nil {
+	if err != nil && cmd != "hook" {
 		fmt.Fprintf(os.Stderr, "error loading config: %v\n", err)
 		os.Exit(1)
 	}
@@ -171,6 +172,12 @@ func main() {
 		agent := fs.String("agent", "antigravity", "agent name")
 		event := fs.String("event", "PreToolUse", "hook event name")
 		_ = fs.Parse(args)
+		if err != nil {
+			if e := adapter.BlockInvalidConfig(*agent, *event, os.Stdout); e != nil {
+				fatal(e)
+			}
+			return
+		}
 		if err := adapter.HandleHook(cfg, *agent, *event, os.Stdin, os.Stdout); err != nil {
 			fatal(err)
 		}
@@ -192,11 +199,30 @@ func main() {
 			os.Exit(2)
 		}
 
+	case "isolate":
+		sep := 0
+		for sep < len(args) && args[sep] != "--" {
+			sep++
+		}
+		if sep == len(args) {
+			fatal(fmt.Errorf("usage: agentguard isolate <file...> -- <command...>"))
+		}
+		if err := isolate.Run(args[:sep], args[sep+1:], os.Stdout); err != nil {
+			fatal(err)
+		}
+	case "approve-mcp":
+		if len(args) != 1 {
+			fatal(fmt.Errorf("usage: agentguard approve-mcp <id>"))
+		}
+		if err := adapter.ReviewMCP(args[0]); err != nil {
+			fatal(err)
+		}
 	case "mcp-proxy":
 		fs := flag.NewFlagSet("mcp-proxy", flag.ExitOnError)
+		sessionID := fs.String("session", "", "trusted conversation ID")
 		serverName := fs.String("server", "unknown", "MCP server name")
 		_ = fs.Parse(args)
-		if err := adapter.RunMCPProxy(cfg, *serverName, fs.Args()); err != nil {
+		if err := adapter.RunMCPProxy(cfg, *serverName, *sessionID, fs.Args()); err != nil {
 			fatal(err)
 		}
 
@@ -306,7 +332,9 @@ Usage:
   agentguard scan skill <path/to/SKILL.md>
   agentguard lock [--lockfile <path>] <skill|verify> <path/to/SKILL.md>
   agentguard wrap-mcp --config <mcp_config.json> [--bin <agentguard-bin>]
-  agentguard mcp-proxy --server <name> -- <upstream-cmd...>
+  agentguard isolate <file...> -- <command...>
+  agentguard approve-mcp <id>
+  agentguard mcp-proxy --server <name> [--session <id>] -- <upstream-cmd...>
   agentguard egress-proxy [--listen 127.0.0.1:18888] [--mode enforce|audit-only|off]
   agentguard report
   agentguard audit verify [--file <path>] [--json]

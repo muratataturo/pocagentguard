@@ -10,6 +10,7 @@ import (
 )
 
 func TestHandleHook_ClaudeCodeAndCodexContracts(t *testing.T) {
+	t.Setenv("AGENTGUARD_SESSION_DIR", t.TempDir())
 	cfg := config.Default()
 	cfg.AuditLogPath = ""
 

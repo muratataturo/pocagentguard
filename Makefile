@@ -1,4 +1,4 @@
-.PHONY: build test eval ci hooks
+.PHONY: build test eval ci hooks verify-isolation
 
 build:
 	mkdir -p bin
@@ -17,3 +17,6 @@ ci:
 
 hooks:
 	./scripts/install-hooks.sh
+
+verify-isolation: build
+	python3 eval/runner/workflow_test.py --docker
